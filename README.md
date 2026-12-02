@@ -10,6 +10,7 @@ Telegram bot to log entries and pull reports from your phone.
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.137-009688)
 ![Tests](https://github.com/Ismael-Sallami/personal-finance-manager/actions/workflows/ci.yml/badge.svg)
+[![Documentation](https://img.shields.io/badge/docs-MkDocs%20Material-0d9488)](https://ismael-sallami.github.io/personal-finance-manager/)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
