@@ -257,7 +257,7 @@ def test_commands_are_valid_for_telegram():
         assert re.fullmatch(r"[a-z0-9_]{1,32}", c), c
         assert 3 <= len(d) <= 256
     # every suggested command exists in the dispatcher
-    source = inspect.getsource(bot.handle_update) + str(bot._BANK_CMDS)
+    source = inspect.getsource(bot.handle_update) + str(bot._BANK_CMDS) + str(bot._PORTFOLIO_CMDS)
     for c in names:
         assert f'"/{c}"' in source or f"'/{c}'" in source, c
 
