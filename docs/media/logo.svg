@@ -1,39 +1,113 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="22.8 38.8 466.4 466.4" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0d9488"/><stop offset="1" stop-color="#4338ca"/>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d9488"/>
+      <stop offset="100%" stop-color="#4338ca"/>
     </linearGradient>
-    <radialGradient id="glow" cx=".5" cy=".42" r=".55">
-      <stop offset="0" stop-color="#ffffff" stop-opacity=".22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    <radialGradient id="auraGlow" cx="50%" cy="54%" r="44%">
+      <stop offset="0%" stop-color="#5eead4" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#4338ca" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="coin" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fde68a"/><stop offset=".55" stop-color="#fbbf24"/><stop offset="1" stop-color="#d97706"/>
+    <linearGradient id="bodyGrad" x1="30%" y1="10%" x2="75%" y2="95%">
+      <stop offset="0%" stop-color="#fda4af"/>
+      <stop offset="55%" stop-color="#fb7185"/>
+      <stop offset="100%" stop-color="#e11d48"/>
     </linearGradient>
-    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#6ee7b7"/><stop offset="1" stop-color="#10b981"/>
+    <linearGradient id="legDark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f43f5e"/>
+      <stop offset="100%" stop-color="#be123c"/>
+    </linearGradient>
+    <linearGradient id="hatGrad" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="55%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="coinGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#d97706"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
-  <rect width="512" height="512" rx="116" fill="url(#glow)"/>
-  <!-- sprout -->
-  <path d="M256 214 C256 186 257 166 262 146" stroke="#065f46" stroke-width="14" stroke-linecap="round" fill="none"/>
-  <path d="M262 150 C226 150 196 126 188 88 C228 86 258 108 262 150 Z" fill="url(#leaf)"/>
-  <path d="M262 146 C290 128 324 128 352 146 C330 174 292 178 262 146 Z" fill="url(#leaf)"/>
-  <path d="M262 150 C238 136 218 116 206 96" stroke="#047857" stroke-width="5" stroke-linecap="round" fill="none" opacity=".55"/>
-  <!-- coin shadow + coin -->
-  <ellipse cx="256" cy="414" rx="118" ry="16" fill="#1e1b4b" opacity=".28"/>
-  <circle cx="256" cy="300" r="118" fill="#b45309"/>
-  <circle cx="256" cy="292" r="118" fill="url(#coin)"/>
-  <circle cx="256" cy="292" r="92" fill="none" stroke="#fff7ed" stroke-opacity=".55" stroke-width="6"/>
-  <!-- rising bars on the coin -->
-  <g fill="#78350f">
-    <rect x="206" y="300" width="24" height="44" rx="7"/>
-    <rect x="244" y="276" width="24" height="68" rx="7"/>
-    <rect x="282" y="246" width="24" height="98" rx="7"/>
+
+  <!-- App Icon Rounded-Square Background -->
+  <circle cx="256" cy="272" r="220" fill="url(#auraGlow)"/>
+
+  <!-- Soft Drop Shadow under Mascot -->
+  <ellipse cx="252" cy="434" rx="130" ry="20" fill="#1e1b4b" opacity="0.28"/>
+
+  <!-- Back 4 Legs (2 Left, 2 Right) -->
+  <!-- Leg 1: Upper Left -->
+  <path d="M 164 274 C 110 248, 72 264, 62 302 C 56 324, 78 334, 92 316 C 102 302, 122 292, 160 304 Z" fill="url(#legDark)"/>
+  <!-- Leg 2: Mid-Upper Left -->
+  <path d="M 166 308 C 108 312, 74 342, 76 382 C 78 402, 102 404, 110 384 C 118 364, 134 344, 174 336 Z" fill="url(#legDark)"/>
+  <!-- Leg 5: Upper Right (Holding the Gold Coin!) -->
+  <path d="M 332 276 C 378 262, 404 282, 412 318" fill="none" stroke="url(#legDark)" stroke-width="32" stroke-linecap="round"/>
+  <!-- Leg 6: Mid-Upper Right -->
+  <path d="M 330 308 C 388 316, 424 344, 422 384 C 420 404, 396 404, 388 384 C 380 364, 362 344, 322 336 Z" fill="url(#legDark)"/>
+
+  <!-- Front 4 Legs (2 Left, 2 Right) -->
+  <!-- Leg 3: Lower-Mid Left -->
+  <path d="M 178 338 C 134 366, 114 398, 126 426 C 136 444, 158 436, 158 416 C 158 396, 174 374, 202 360 Z" fill="url(#bodyGrad)"/>
+  <!-- Leg 4: Inner Front Left -->
+  <path d="M 212 356 C 190 384, 184 414, 198 434 C 210 448, 228 438, 224 418 C 220 398, 224 378, 238 364 Z" fill="url(#bodyGrad)"/>
+  <!-- Leg 7: Lower-Mid Right -->
+  <path d="M 314 338 C 358 366, 378 398, 366 426 C 356 444, 334 436, 334 416 C 334 396, 318 374, 290 360 Z" fill="url(#bodyGrad)"/>
+  <!-- Leg 8: Inner Front Right -->
+  <path d="M 280 356 C 302 384, 308 414, 294 434 C 282 448, 264 438, 268 418 C 272 398, 268 378, 254 364 Z" fill="url(#bodyGrad)"/>
+
+  <!-- Friendly Round Body / Head -->
+  <ellipse cx="246" cy="284" rx="108" ry="96" fill="url(#bodyGrad)"/>
+  <!-- Soft Top Highlight on Body -->
+  <ellipse cx="218" cy="222" rx="54" ry="22" transform="rotate(-14 218 222)" fill="#ffe4e6" opacity="0.55"/>
+
+  <!-- Big Expressive Eyes -->
+  <!-- Left Eye -->
+  <circle cx="204" cy="272" r="36" fill="#ffffff"/>
+  <circle cx="210" cy="274" r="21" fill="#1e1b4b"/>
+  <circle cx="201" cy="264" r="8" fill="#ffffff"/>
+  <circle cx="218" cy="283" r="4" fill="#ffffff" opacity="0.8"/>
+
+  <!-- Right Eye -->
+  <circle cx="290" cy="272" r="36" fill="#ffffff"/>
+  <circle cx="284" cy="274" r="21" fill="#1e1b4b"/>
+  <circle cx="275" cy="264" r="8" fill="#ffffff"/>
+  <circle cx="292" cy="283" r="4" fill="#ffffff" opacity="0.8"/>
+
+  <!-- Cute Quirky Smile & Rosy Cheeks -->
+  <ellipse cx="168" cy="306" rx="14" ry="8" fill="#be123c" opacity="0.32"/>
+  <ellipse cx="324" cy="306" rx="14" ry="8" fill="#be123c" opacity="0.32"/>
+  <path d="M 230 314 Q 246 330 264 314" fill="none" stroke="#1e1b4b" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Money Top Hat (Tilted Dapperly) -->
+  <g transform="translate(242, 166) rotate(-10)">
+    <!-- Banknote Crown -->
+    <rect x="-56" y="-82" width="112" height="92" rx="14" fill="url(#hatGrad)"/>
+    <!-- Banknote Folded Details & Inner Border -->
+    <rect x="-44" y="-70" width="88" height="46" rx="8" fill="none" stroke="#a7f3d0" stroke-width="4" opacity="0.55"/>
+    <circle cx="0" cy="-47" r="13" fill="#047857" opacity="0.55"/>
+    <!-- Gold Coin Hatband -->
+    <rect x="-58" y="-16" width="116" height="22" rx="6" fill="url(#coinGrad)"/>
+    <line x1="-22" y1="-16" x2="-22" y2="6" stroke="#b45309" stroke-width="3" opacity="0.45"/>
+    <line x1="22" y1="-16" x2="22" y2="6" stroke="#b45309" stroke-width="3" opacity="0.45"/>
+    <!-- Top Hat Brim -->
+    <rect x="-86" y="4" width="172" height="22" rx="11" fill="#065f46"/>
+    <rect x="-86" y="4" width="172" height="10" rx="5" fill="#10b981"/>
+    <!-- Small Stacked Gold Coins tucked on Brim -->
+    <ellipse cx="52" cy="2" rx="18" ry="6" fill="#f59e0b"/>
+    <ellipse cx="52" cy="-5" rx="18" ry="6" fill="#fde047"/>
+    <ellipse cx="52" cy="-12" rx="18" ry="6" fill="#f59e0b"/>
+    <ellipse cx="52" cy="-17" rx="18" ry="5" fill="#fef08a"/>
   </g>
-  <!-- shine on coin -->
-  <path d="M176 250 A96 96 0 0 1 226 198" stroke="#ffffff" stroke-opacity=".7" stroke-width="10" stroke-linecap="round" fill="none"/>
-  <!-- sparkle -->
-  <path d="M400 112 L410 140 L438 150 L410 160 L400 188 L390 160 L362 150 L390 140 Z" fill="#ffffff"/>
-  <path d="M120 360 L125 374 L139 379 L125 384 L120 398 L115 384 L101 379 L115 374 Z" fill="#ffffff" opacity=".75"/>
+
+  <!-- Gold Coin with Rising-Bars Chart held by Right Tentacle -->
+  <g transform="translate(402, 316)">
+    <circle cx="0" cy="4" r="56" fill="#92400e" opacity="0.35"/>
+    <circle cx="0" cy="0" r="54" fill="url(#coinGrad)"/>
+    <circle cx="0" cy="0" r="43" fill="#fef08a" opacity="0.28"/>
+    <circle cx="0" cy="0" r="43" fill="none" stroke="#b45309" stroke-width="5" opacity="0.5"/>
+    <!-- Rising Bars Chart -->
+    <rect x="-26" y="8" width="12" height="18" rx="3" fill="#0f766e"/>
+    <rect x="-6" y="-6" width="12" height="32" rx="3" fill="#0f766e"/>
+    <rect x="14" y="-22" width="12" height="48" rx="3" fill="#065f46"/>
+  </g>
 </svg>
