@@ -120,6 +120,8 @@ class Investment(Base):
     currency: Mapped[str] = mapped_column(String(8), default="EUR")
     current_price: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
     price_updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    # Previous close (same currency as current_price, EUR) for today's change.
+    previous_price: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
     auto_value: Mapped[bool] = mapped_column(Boolean, default=True)
 
     # Recurring monthly contribution (DCA). 0 = none scheduled.
@@ -211,3 +213,26 @@ class Budget(Base):
     monthly_limit: Mapped[Decimal] = mapped_column(MONEY)
     # "yyyy-mm:080" / "yyyy-mm:100": last alert sent, so it is not repeated.
     last_alert: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+
+class InvestmentEvent(Base):
+    """History of an investment platform: buys, sells, dividends, interest,
+    taxes... (from statements or detected bank contributions).
+    kind 'pending' = money that reached the platform but has not been assigned
+    to an asset yet (decided by the user in /pending)."""
+
+    __tablename__ = "investment_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    broker: Mapped[str] = mapped_column(String(30), index=True)
+    date: Mapped[dt.date] = mapped_column(Date, index=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    isin: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    units: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
+    price: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    fee: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    origin: Mapped[str] = mapped_column(String(20), default="statement")  # statement|bank|manual
+    key: Mapped[str] = mapped_column(String(160), unique=True)  # dedup
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.now())

@@ -28,7 +28,7 @@ pdfplumber==0.11.10            # Trade Republic statements
 pdfminer.six==20260107         # CVE-2025-64512 / 70559 (pdfplumber dependency)
 
 # --- Market data (price refresh) ---
-yfinance==0.2.51
+yfinance==1.8.0
 
 # --- Reports ---
 reportlab==4.2.5

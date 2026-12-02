@@ -94,16 +94,20 @@ cd informe && make        # rebuild it (needs a LaTeX distribution)
 - Monthly and yearly views with category and cashflow charts.
 
 **Investments**
-- Import statements from **MyInvestor** (CSV), **Trade Republic** (PDF) and
+- Import statements from **MyInvestor** (CSV), **Trade Republic** (PDF & transactions CSV) and
   **Kraken** (CSV). Each parser returns the same shape, so the rest of the app
   does not care where the data came from.
+- Upload Trade Republic (net-worth PDF, transactions CSV) or MyInvestor (orders,
+  movements CSV) statements directly to the Telegram bot to track holdings,
+  average cost basis, dividends, interest, fees, taxes, and realised gains
+  (`/portfolio`, `/returns`, `/adjust`, `/split`).
 - Add positions by hand for anything not covered by a parser.
-- Automatic revaluation for listed products: give a position a Yahoo symbol, or
-  let it resolve from the ISIN, and prices refresh on a schedule. Funds stay
-  manual on purpose.
-- Contributions (DCA): one-off or monthly, tracked as accumulated cost, so
-  profit is always value minus what you actually put in. Money is `Decimal`
-  everywhere, never `float`.
+- Automatic revaluation in EUR (converting USD/GBP/GBp, including previous close
+  for daily change): give a position a Yahoo symbol, or let it resolve from the
+  ISIN and cache on the position, and prices refresh on a schedule.
+- Contributions (DCA) and bank-sync contribution splitting: one-off, monthly, or
+  automatic splitting/pending assignment when bank transfers arrive at an
+  investment platform. Money is `Decimal` everywhere, never `float`.
 
 **Net worth**
 - Bank accounts, savings and cash, added as you like.
@@ -309,6 +313,10 @@ Create a bot with [@BotFather](https://t.me/botfather), put the token in
 | `/menu` | Button menu |
 | `/summary [mm/yyyy]` | Income, expenses, savings, net worth |
 | `/net [period]` | Income, expenses and net, any range |
+| `/portfolio` | Market-valued holdings, return %, today's change, and chart |
+| `/returns` | Dividends, interest, and realised gains by year |
+| `/split <platform> <asset amt>...` | Split bank contributions automatically across holdings |
+| `/adjust <platform> <asset> <val> [gain]` | Adjust a holding from current value and optional gain (€ or %) |
 | `/networth` | Investments and accounts |
 | `/banks`, `/bank <name> <balance>` | Read or update balances |
 | `/expenses [mm/yyyy]` | Expenses by category |
@@ -376,7 +384,7 @@ app/
     parsers/    myinvestor, traderepublic, kraken, dispatch
     reports/    excel.py  pdf.py  charts.py  generate.py
     aggregation.py  pnl.py  prices.py  symbol_lookup.py  contributions.py
-    backup.py   bot.py     expenses_parse.py
+    backup.py   bot.py     bot_portfolio.py  extractos.py  expenses_parse.py
     bank_sync.py  enablebanking.py  insights.py  bot_banks.py
   templates/    static/
 migrations/     Alembic

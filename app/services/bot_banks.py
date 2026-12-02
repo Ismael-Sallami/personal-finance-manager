@@ -426,7 +426,9 @@ def next_pending(previous: str = "", tx_id: int | None = None) -> tuple[str, dic
         if _SKIPPED:
             q = q.where(Transaction.id.notin_(tuple(_SKIPPED)))
         if not tx_id:
-            pair = _advance_card(db, header) or _pair_card(db, header)
+            from app.services.bot_portfolio import pending_card
+            pair = (pending_card(header) or _advance_card(db, header)
+                    or _pair_card(db, header))
             if pair:
                 return pair
         tx = db.get(Transaction, tx_id) if tx_id else None
@@ -1397,6 +1399,16 @@ def balance_summary() -> str:
                  a.id in linked) for a in accounts]
     finally:
         db.close()
+    from app.services import portfolio
+    db = _db()
+    try:
+        inv = portfolio.investment_values(db)
+    finally:
+        db.close()
+    data = [d for d in data if d[0] != "investment"] + [
+        ("investment", f"{p['platform']}" + ("" if p["mode"] == "market" else " (invested)"),
+         p["value"], p["mode"] == "market") for p in inv
+    ]
     if not data:
         return "🏦 No accounts yet. <code>/balance name amount</code>"
     lines, total = ["💼 <b>Your balances</b>"], 0
@@ -1408,7 +1420,10 @@ def balance_summary() -> str:
         total += sub
         lines.append(f"\n{title}: <b>{money(sub)}</b>")
         lines += [f"   {html.escape(n)}: {money(s)}" + (" 🔄" if e else "") for n, s, e in group]
-    lines.append(f"\n<b>Net worth: {money(total)}</b>\n<i>🔄 = updated by the bank on its own</i>")
+    lines.append(
+        f"\n<b>Net worth: {money(total)}</b>\n"
+        "<i>🔄 = updated automatically (bank or market price). Portfolio details: /portfolio</i>"
+    )
     return "\n".join(lines)
 
 

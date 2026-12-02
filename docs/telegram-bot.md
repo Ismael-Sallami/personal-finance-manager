@@ -12,7 +12,7 @@ The Telegram bot runs over standard HTTP webhooks (`POST /tg/webhook`) using `ht
     python -c "import secrets; print(secrets.token_hex(16))"
     ```
 
-On every boot, `app/main.py` calls `setup_webhook()` (with `secret_token`) and `setup_commands()` so typing `/` in Telegram shows autocomplete for all 28 commands.
+On every boot, `app/main.py` calls `setup_webhook()` (with `secret_token`) and `setup_commands()` so typing `/` in Telegram shows autocomplete for all 32 commands.
 
 ---
 
@@ -37,6 +37,10 @@ Every command registered in `COMMANDS` (`app/services/bot.py`):
 | `/net` | `/net 01/2026 03/2026` | Income, expenses, and net balance for a month, year, or range (`mm/yyyy mm/yyyy`, `to`, `until`, `-`, `and`). |
 | `/savings` | `/savings` or `/savings 03/2026` | Net savings for the month or year, calling out how much was invested separately. |
 | `/cashflow` | `/cashflow` or `/cashflow 2026` | Month-by-month income vs expenses summary for the year. |
+| `/portfolio` | `/portfolio` | Market-valued portfolio per platform with return %, today's change, and action buttons. |
+| `/returns` | `/returns` | Dividends, interest, realised gains, fees, and taxes by year. |
+| `/split` | `/split MyInvestor EM 50 SP500 100` | View or set how bank contributions to a platform are split automatically. |
+| `/adjust` | `/adjust MyInvestor MSCI 1500 200` | Adjust a position's units and cost basis from today's value and optional gain (€ or `%`). |
 | `/networth` | `/networth` | Combined net worth: either grouped account balances (when invested capital accounts exist) or valued investment positions + bank balances. |
 | `/balance` | `/balance` or `/balance Cash 200` | Lists accounts grouped by kind (`account`, `savings`, `investment`, `cash`). Creating a new name prompts for its kind via inline buttons. |
 | `/prepaid` | `/prepaid spotify 12 12/2026` | Lists prepaid plans or creates one so upfront annual Bizums are amortised as monthly refunds (`total / months`). |
@@ -57,7 +61,7 @@ Every command registered in `COMMANDS` (`app/services/bot.py`):
 
 ### Inline menu (`/menu`)
 
-`/menu` renders an inline keyboard grouped by **This month** (`Summary`, `Pace`, `Net`), **Breakdown** (`Expenses`, `Income`, `Breakdown`, `Merchants`, `Categories`), **Planning** (`Subscriptions`, `Budgets`), **Wealth** (`Net worth`, `Balances`, `Cashflow`), **Bank sync** (only visible when bank mode is active: `Pending (N)`, `Move`, `Sync`, `Connections`, `Connect bank`), and **Reports** (`PDF report`, `Detailed PDF`).
+`/menu` renders an inline keyboard grouped by **This month** (`Summary`, `Pace`, `Net`), **Breakdown** (`Expenses`, `Income`, `Breakdown`, `Merchants`, `Categories`), **Planning** (`Subscriptions`, `Budgets`), **Portfolio** (`Portfolio`, `Returns`), **Wealth** (`Net worth`, `Balances`, `Cashflow`), **Bank sync** (only visible when bank mode is active: `Pending (N)`, `Move`, `Sync`, `Connections`, `Connect bank`), and **Reports** (`PDF report`, `Detailed PDF`).
 
 ### Free-text expense logging
 

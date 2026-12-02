@@ -77,7 +77,7 @@ def refresh_position(inv: Investment) -> bool:
 
     inv.yahoo_symbol = symbol
     inv.current_price = price
-    inv.price_updated_at = datetime.now(timezone.utc)
+    inv.price_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     inv.current_value = (Decimal(inv.quantity) * price).quantize(Decimal("0.01"))
     inv.profit = total_profit(
         inv.broker, inv.invested, inv.withdrawn, inv.current_value,
@@ -92,10 +92,12 @@ def refresh_all(db: Session) -> dict:
     Returns {'updated': n, 'total': m, 'errors': [..]}.
     """
     from app.services.aggregation import latest_investments
+    from app.services.portfolio import BROKERS, value_all
 
-    positions = latest_investments(db)
-    updated = 0
-    errors: list[str] = []
+    pf = value_all(db)  # Trade Republic, MyInvestor...: EUR price + previous close
+    positions = [i for i in latest_investments(db) if i.broker not in BROKERS.values()]
+    updated = pf["valued"]
+    errors: list[str] = [f"{n}: no price" for n in pf["no_price"]]
     for inv in positions:
         try:
             if refresh_position(inv):
@@ -104,4 +106,8 @@ def refresh_all(db: Session) -> dict:
             errors.append(f"{inv.asset}: {exc}")
     if updated:
         db.commit()
-    return {"updated": updated, "total": len(positions), "errors": errors}
+    return {
+        "updated": updated,
+        "total": len(positions) + pf["valued"] + len(pf["no_price"]),
+        "errors": errors,
+    }

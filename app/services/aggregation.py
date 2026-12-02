@@ -37,11 +37,12 @@ def invested_capital(db: Session) -> list[BankAccount]:
 
 
 def _net_worth_parts(db: Session) -> tuple[float, float]:
-    """(investments, total bank balance). Investments = capital invested per
-    platform if there is any; otherwise the latest valuation per broker."""
-    cap = invested_capital(db)
-    if cap:
-        inv_value = sum(_f(c.balance) for c in cap)
+    """(investments, total bank balance). Investments = market value when
+    holdings exist, else invested capital; falls back to latest valuation."""
+    from app.services.portfolio import investment_values
+    parts = investment_values(db)
+    if parts:
+        inv_value = sum(_f(p["value"]) for p in parts)
     else:
         inv_value = sum(_f(inv.current_value) for inv in latest_investments(db))
     return inv_value, total_banks(db)
@@ -223,11 +224,14 @@ def build_dashboard(db: Session, year: int | None = None, month: int | None = No
         inv_invested += _f(inv.invested)
         inv_profit += _f(inv.profit)
     return_pct = (inv_profit / inv_invested * 100) if inv_invested else 0.0
-    cap = invested_capital(db)
-    if cap:  # invested-capital mode: no valuation, no P&L
-        inv_by_broker = defaultdict(float, {c.name: _f(c.balance) for c in cap})
-        inv_value = inv_invested = sum(_f(c.balance) for c in cap)
-        inv_profit = return_pct = 0.0
+    from app.services.portfolio import investment_values
+    parts = investment_values(db)
+    if parts:  # valued portfolio (market) and/or invested capital per platform
+        inv_by_broker = defaultdict(float, {p["platform"]: _f(p["value"]) for p in parts})
+        inv_value = sum(_f(p["value"]) for p in parts)
+        inv_invested = sum(_f(p["invested"]) for p in parts)
+        inv_profit = inv_value - inv_invested
+        return_pct = (inv_profit / inv_invested * 100) if inv_invested else 0.0
 
     # --- Banks and cash ---
     banks = db.scalars(select(BankAccount).where(BankAccount.kind != INVESTMENT_KIND)

@@ -67,7 +67,8 @@ def menu_kb(pending: int = 0, bank_mode: bool | None = None) -> dict:
         [("🧾 Expenses", "m:cats"), ("💶 Income", "m:income"), ("📋 Breakdown", "m:breakdown")],
         [("🏪 Merchants", "m:merchants"), ("🗂 Categories", "m:categories")],
         [("🔁 Subscriptions", "m:subs"), ("🎯 Budgets", "m:budget")],
-        [("💼 Net worth", "m:networth"), ("🏦 Balances", "m:banks"), ("📈 Cashflow", "m:cashflow")],
+        [("📈 Portfolio", "m:portfolio"), ("💰 Returns", "m:returns")],
+        [("💼 Net worth", "m:networth"), ("🏦 Balances", "m:banks"), ("📊 Cashflow", "m:cashflow")],
     ]
     if bank_mode:
         rows += [
@@ -101,6 +102,10 @@ COMMANDS = [
     ("net", "Income - expenses [mm/yyyy | yyyy | range]"),
     ("savings", "Savings of the period [mm/yyyy]"),
     ("cashflow", "Income vs expenses of the year [yyyy]"),
+    ("portfolio", "Market-valued portfolio, return and today's change"),
+    ("returns", "Dividends, interest and realised gains by year"),
+    ("split", "How contributions are split: platform asset amount..."),
+    ("adjust", "Adjust a position: platform asset value [gain | gain%]"),
     ("networth", "Investments + banks"),
     ("balance", "Balances by kind; set one: name amount (savings, cash...)"),
     ("prepaid", "Expense paid for you in advance: key months mm/yyyy"),
@@ -165,6 +170,25 @@ async def answer_callback_query(callback_id: str, text: str = "") -> None:
     async with httpx.AsyncClient(timeout=TIMEOUT) as c:
         await c.post(_url("answerCallbackQuery"),
                      json={"callback_query_id": callback_id, "text": text})
+
+
+MAX_STATEMENT = 5 * 1024 * 1024  # 5 MB: plenty for statements; protects small containers
+
+
+async def send_photo(chat_id: str | int, data: bytes, caption: str = "") -> None:
+    async with httpx.AsyncClient(timeout=60) as c:
+        await c.post(_url("sendPhoto"), data={"chat_id": str(chat_id), "caption": caption},
+                     files={"photo": ("chart.png", data, "image/png")})
+
+
+async def download_file(file_id: str) -> bytes:
+    """Contents of a document sent to the bot (getFile + download)."""
+    async with httpx.AsyncClient(timeout=60) as c:
+        r = await c.post(_url("getFile"), json={"file_id": file_id})
+        file_path = r.json()["result"]["file_path"]
+        f = await c.get(f"https://api.telegram.org/file/bot{settings.telegram_bot_token}/{file_path}")
+        f.raise_for_status()
+        return f.content
 
 
 async def send_document(chat_id: str | int, data: bytes, filename: str,
@@ -294,6 +318,9 @@ HELP = (
     "/summary [mm/yyyy] — income, expenses, savings, net worth\n"
     "/net [mm/yyyy | yyyy | mm/yyyy mm/yyyy] — income, expenses and net (ranges allowed)\n"
     "/networth — investments and banks\n"
+    "/portfolio — market-valued portfolio · /returns — dividends, interest, sales\n"
+    "/split [platform asset amount…] · /adjust platform asset value [gain | gain%]\n"
+    "📥 Send me a broker statement (PDF/CSV) to update your portfolio in detail\n"
     "/balance [name amount] — balances by kind; accounts the app cannot read (savings, cash)\n"
     "/prepaid [key months mm/yyyy] — e.g. a family plan others pay for a year\n"
     "/invested [platform amount] — invested capital (Trade Republic, MyInvestor...)\n"
@@ -334,6 +361,29 @@ async def handle_update(update: dict) -> None:
         return
     chat_id = msg.get("chat", {}).get("id")
     text = (msg.get("text") or "").strip()
+    doc = msg.get("document")
+    if chat_id is not None and doc:  # broker statement upload
+        # Owner only (allowlist required: without one, no file is processed).
+        if not settings.allowed_chat_ids or str(chat_id) not in settings.allowed_chat_ids:
+            return
+        filename = (doc.get("file_name") or "").lower()
+        if not filename.endswith((".pdf", ".csv")) or (doc.get("file_size") or 0) > MAX_STATEMENT:
+            await send_message(chat_id, "⚠ Send me a PDF or CSV under 5 MB.")
+            return
+        import asyncio
+
+        from app.services import bot_portfolio as bp
+        await send_message(chat_id, "📥 Reading statement…")
+        try:
+            content = await download_file(doc["file_id"])
+            if len(content) > MAX_STATEMENT:
+                raise ValueError("too big")
+            reply = await asyncio.to_thread(bp.import_file, filename, content)
+        except Exception as exc:  # never log exception text: download URL contains bot token
+            log.warning("import statement: %s", type(exc).__name__)
+            reply = "⚠ Could not read that file. Is it a Trade Republic or MyInvestor PDF/CSV?"
+        await send_message(chat_id, reply)
+        return
     if chat_id is None or not text:
         return
 
@@ -385,12 +435,21 @@ async def handle_update(update: dict) -> None:
         await _send_report(chat_id, arg)
     elif cmd == "/detailed":
         await _send_detailed(chat_id, arg)
+    elif cmd in _PORTFOLIO_CMDS:
+        await _portfolio_cmd(chat_id, cmd, arg)
     elif cmd in _BANK_CMDS:
         await _banks_cmd(chat_id, cmd, arg)
     elif cmd.startswith("/"):
         await send_message(chat_id, "Command not recognised. /help")
     else:
         from app.services import bot_banks as bb
+        from app.services import bot_portfolio as bp
+        if bp.waiting_for_split() and ":" not in text and "\n" not in text:
+            await send_message(chat_id, bp.split_typed(text))
+            if not bp.waiting_for_split():
+                text_, kb = bb.next_pending()
+                await send_message(chat_id, text_, reply_markup=kb)
+            return
         if bb.waiting_for_bank() and ":" not in text and "\n" not in text \
                 and not bb.waiting_for_category():  # search in "➕ Other bank"
             text_, kb = bb.banks_of(bb._WAITING_BANK["country"], text)
@@ -439,10 +498,42 @@ async def _handle_callback(cb: dict) -> None:
             await _send_report(chat_id, "")
         elif action == "detailed":
             await _send_detailed(chat_id, "")
+        elif f"/{action}" in _PORTFOLIO_CMDS:
+            await _portfolio_cmd(chat_id, f"/{action}", "")
         elif f"/{action}" in _MENU_BANK:
             await _banks_cmd(chat_id, _MENU_BANK[f"/{action}"], "")
         else:
             await send_message(chat_id, HELP)
+        return
+
+    if data.startswith("cv:"):  # /portfolio buttons
+        from app.services import bot_portfolio as bp
+        action = data[3:]
+        if action == "returns":
+            await send_message(chat_id, bp.returns_txt())
+        elif action == "chart":
+            img = bp.chart()
+            if img:
+                await send_photo(chat_id, img, "Your portfolio by asset")
+            else:
+                await send_message(chat_id, "📊 No positions yet.")
+        elif action == "prices":
+            import asyncio
+            await send_message(chat_id, await asyncio.to_thread(bp.refresh_prices_txt))
+            text_, kb = bp.portfolio_txt()
+            await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
+        elif action == "split":
+            await send_message(chat_id, bp.split_txt(""))
+        elif action == "help":
+            await send_message(chat_id, bp.HELP_STATEMENT)
+        return
+    if data.startswith("cp:"):  # pending contribution assignment
+        from app.services import bot_banks as bb
+        from app.services import bot_portfolio as bp
+        text_, kb, go_on = bp.answer_pending(data)
+        if go_on:
+            text_, kb = bb.next_pending(previous=text_)
+        await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
         return
 
     if data.startswith("an:"):  # Bizums paid before the charge
@@ -531,6 +622,23 @@ async def _handle_callback(cb: dict) -> None:
         _PENDING.pop(data[5:], None)
         await edit_message_text(chat_id, message_id, "❌ Cancelled, nothing saved.")
         return
+
+
+# --- Portfolio commands (bot_portfolio.py) ---
+_PORTFOLIO_CMDS = {"/portfolio", "/returns", "/split", "/adjust"}
+
+
+async def _portfolio_cmd(chat_id, cmd: str, arg: str) -> None:
+    from app.services import bot_portfolio as bp
+    if cmd == "/portfolio":
+        text_, kb = bp.portfolio_txt()
+        await send_message(chat_id, text_, reply_markup=kb)
+    elif cmd == "/returns":
+        await send_message(chat_id, bp.returns_txt())
+    elif cmd == "/split":
+        await send_message(chat_id, bp.split_txt(arg))
+    elif cmd == "/adjust":
+        await send_message(chat_id, bp.adjust_txt(arg))
 
 
 # --- Bank sync / analysis commands (bot_banks.py) ---

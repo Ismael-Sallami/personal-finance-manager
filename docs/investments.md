@@ -53,4 +53,28 @@ PSD2 bank feeds only expose cash movements and cash balances, not the market val
 - Use `/invested [platform amount]` to view or set your baseline invested capital before connecting the bank (accepts both `1.500,50` and `1500.50`), and `/balance [name amount]` to manage non-synced accounts (`account`, `savings`, `investment`, `cash`).
 
 !!! note "Precedence in Net Worth"
-    In `app/services/aggregation.py`, whenever any account with `kind="investment"` exists, net worth totals use those invested-capital accounts (`invested_capital(db)`) instead of the valued `investments` table (`latest_investments(db)`), and `/banks` omits investment accounts so they are not double-counted. If a platform connector is unavailable or still in beta at Enable Banking, the bot reminds you every 30 days to confirm the amount via `/invested`.
+    In `app/services/aggregation.py`, `portfolio.investment_values(db)` combines market-valued holdings (when a platform has positions) and invested-capital accounts (only for platforms without positions), so platforms are never double-counted. Legacy zero-unit rows are ignored once real holdings exist. If a platform connector is unavailable or still in beta at Enable Banking, the bot reminds you every 30 days to confirm the amount via `/invested`.
+
+---
+
+## Market-valued portfolio in Telegram (`/portfolio`, `/returns`, `/split`, `/adjust`)
+
+In addition to the web UI, `app/services/extractos.py`, `app/services/portfolio.py`, and `app/services/bot_portfolio.py` let you keep a full market-valued portfolio directly from Telegram:
+
+### Uploading broker statements
+
+Send a PDF or CSV (up to 5 MB, owner allowlist required) directly in chat. Format detection is deterministic by content/headers (no AI):
+
+| Platform | File | Effect |
+|---|---|---|
+| **Trade Republic** | Net-worth statement (PDF) | Replaces current holdings (`Investment`) with exact units and links cost basis from stored events. |
+| **Trade Republic** | Transactions export (CSV) | Appends buys, sells, dividends, interest, fees, taxes, and deposits/withdrawals to `investment_events` (deduplicated) and recalculates average cost for matching positions. |
+| **MyInvestor** | Orders / movements (CSV `;`) | Appends historical events to `investment_events`. Units are calibrated via `/adjust` or `/split`. |
+
+### Portfolio commands and pricing
+
+- **`/portfolio`**: Grouped holdings tables (`<pre>`) per platform with current value, return %, and today's change (`current_price - previous_price`), plus inline buttons for **Returns**, **Chart** (donut PNG), **Refresh prices**, **Split**, and **How to update**. Assets with partial sells display an asterisk (`*`) noting that the average-cost return is approximate and realised gains are shown in `/returns`.
+- **`/returns`**: Total and year-by-year breakdown of dividends, interest, realised gains (average cost), fees, and taxes, plus per-asset realised sales.
+- **`/split <platform> <asset amount>...`**: Configures how detected bank contributions to a platform are automatically split across holdings at that day's EUR price (otherwise contributions become `pending` in `/pending` so you can assign them with buttons or by typing amounts/new stock names).
+- **`/adjust <platform> <asset> <value> [gain | gain%]`**: Calibrates a holding's units and cost basis from today's market value and optional gain in EUR or percentage (useful for mutual funds whose CSVs omit switches).
+- **EUR valuation & symbol resolution**: `portfolio.quote()` (using `yfinance==1.8.0`) fetches current price and previous close, falls back to 10-day close history for mutual funds, and converts USD/GBP/GBp quotes to EUR. Symbols are resolved via `app/services/symbol_lookup.py` (ISIN search) and cached on each position; `SYMBOLS` in `app/services/portfolio.py` is intentionally empty in the public repository.

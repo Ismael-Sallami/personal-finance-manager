@@ -106,11 +106,21 @@ def investment_account(db: Session, platform: str) -> BankAccount:
     return acc
 
 
-def move_capital(db: Session, platform: str, amount: Decimal) -> None:
+def move_capital(db: Session, platform: str, amount: Decimal,
+                 on_date: date | None = None, ref: str | None = None) -> None:
     """Add (contribution) or subtract (withdrawal) invested capital; never below 0.
-    It does not touch updated_at: that date is your last manual confirmation."""
+    It does not touch updated_at: that date is your last manual confirmation.
+    If the platform has a valued portfolio, the contribution is split (/split) or
+    stored as pending assignment."""
     acc = investment_account(db, platform)
     acc.balance = max(Decimal("0"), (acc.balance or Decimal("0")) + amount)
+    if amount > 0 and ref:
+        try:
+            from app.services.portfolio import contribution
+            with db.begin_nested():  # savepoint: if it fails, only roll back this part
+                contribution(db, platform, amount, on_date or date.today(), ref)
+        except Exception as exc:  # never break sync because of portfolio
+            log.warning("portfolio contribution %s: %s", platform, type(exc).__name__)
 
 
 # --- Destination by IBAN: the reliable way to know which of your accounts gets the money ---
@@ -166,7 +176,7 @@ def apply_destination(db: Session, tx: Transaction, destination: str,
         platform = destination.split(":", 1)[1]
         if tx.kind == "expense" or (tx.kind == "transfer" and tx.amount > 0 and _is_outgoing(tx)):
             tx.kind, tx.category, tx.review = "expense", investment_category(existing), False
-            move_capital(db, platform, abs(tx.amount))
+            move_capital(db, platform, abs(tx.amount), tx.date, tx.external_id or f"tx{tx.id}")
         else:  # money coming back from the platform
             tx.kind, tx.category, tx.review = "transfer", TRANSFER, False
             move_capital(db, platform, -abs(tx.amount))
@@ -533,7 +543,7 @@ def save_movements(db: Session, link: BankLink, raws: list[dict],
             platform = by_iban.split(":", 1)[1]
             if m.kind == "expense":
                 kind, cat, review = "expense", investment_category(existing_cats), False
-                move_capital(db, platform, m.amount)
+                move_capital(db, platform, m.amount, m.date, m.external_id)
             else:
                 kind, cat, review = "transfer", TRANSFER, False
                 move_capital(db, platform, -m.amount)
@@ -547,7 +557,7 @@ def save_movements(db: Session, link: BankLink, raws: list[dict],
             kind, cat, review = m.kind, UNCATEGORIZED, True
         elif m.kind == "expense" and target:
             kind, cat, review = "expense", investment_category(existing_cats), False
-            move_capital(db, target, m.amount)       # contribution
+            move_capital(db, target, m.amount, m.date, m.external_id)       # contribution
         elif m.kind == "income" and target:
             kind, cat, review = "transfer", TRANSFER, False
             move_capital(db, target, -m.amount)      # withdrawal to your account
