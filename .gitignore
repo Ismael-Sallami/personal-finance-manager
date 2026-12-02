@@ -12,3 +12,4 @@ exports/
 tailwindcss-bin
 !.env.example
 !app/static/css/app.css
+site/

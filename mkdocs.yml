@@ -1,0 +1,81 @@
+site_name: Personal Finance Manager
+site_description: >-
+  Self-hosted personal finance manager with FastAPI, PostgreSQL/SQLite,
+  optional read-only PSD2 bank sync, market-valued investments, PDF reports,
+  and a Telegram bot.
+site_url: https://ismael-sallami.github.io/personal-finance-manager/
+repo_url: https://github.com/Ismael-Sallami/personal-finance-manager
+repo_name: Ismael-Sallami/personal-finance-manager
+
+docs_dir: docs
+
+theme:
+  name: material
+  custom_dir: overrides
+  logo: media/logo.svg
+  favicon: media/logo.svg
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - User Guide:
+      - Getting Started: getting-started.md
+      - Configuration: configuration.md
+      - Manual Mode: manual-mode.md
+      - Bank Mode: BANK_SYNC.md
+      - Telegram Bot: telegram-bot.md
+      - Investments: investments.md
+      - Reports: reports.md
+  - Operations:
+      - Deployment: DEPLOYMENT.md
+      - Scheduled Tasks & Keep-Alive: scheduled-tasks.md
+  - Project:
+      - Architecture: ARCHITECTURE.md
+      - FAQ: faq.md
+      - Contributing: contributing.md
+
+copyright: MIT License · Personal Finance Manager
