@@ -444,7 +444,7 @@ def split_typed(text: str) -> str:
 
 
 # --- Statements sent to the bot ---
-def import_file(filename: str, content: bytes) -> str:
+def import_file(filename: str, content: bytes, db=None) -> str:
     from app.services import portfolio
     from app.services.extractos import detect_and_read
     try:
@@ -454,11 +454,13 @@ def import_file(filename: str, content: bytes) -> str:
             "⚠ Unrecognised file. Supported: <b>Trade Republic</b> net-worth statement (PDF) "
             "or transactions export (CSV); <b>MyInvestor</b> orders or movements (CSV)."
         )
-    db = _db()
+    own = db is None
+    db = db or _db()
     try:
         r = portfolio.import_statement(db, res)
     finally:
-        db.close()
+        if own:
+            db.close()
     names = {
         "tr_net_worth": "net-worth statement",
         "tr_transactions": "transactions history",

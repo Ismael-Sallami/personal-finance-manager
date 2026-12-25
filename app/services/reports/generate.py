@@ -20,12 +20,12 @@ from app.services.aggregation import (
     invested_capital,
     invested_in_period,
     invested_in_range,
-    latest_investments,
     monthly_flow,
     period_totals,
     range_totals,
 )
 from app.services import insights
+from app.services.portfolio import counted_positions
 from app.services.pnl import return_pct
 from app.services.reports import pdf
 from app.services.reports.pdf import MONTHS
@@ -136,7 +136,7 @@ def detailed_pdf(db: Session, y1: int, m1: int, y2: int, m2: int, label: str) ->
     invs = [
         (p.asset, p.broker, _f(p.invested), _f(p.current_value), _f(p.profit),
          float(return_pct(p.invested or 0, p.profit or 0)))
-        for p in latest_investments(db)
+        for p in counted_positions(db)
     ]
     banks = [
         (b.name, _f(b.balance))
@@ -159,5 +159,5 @@ def net_worth_pdf(db: Session) -> bytes:
     evolution = (dash["charts"]["net_worth"]["labels"],
                  dash["charts"]["net_worth"]["data"])
     invs = [(p.asset, p.broker, p.invested, p.current_value, p.profit)
-            for p in latest_investments(db)]
+            for p in counted_positions(db)]
     return pdf.net_worth_pdf(settings.report_owner, dash["kpis"], split, invs, evolution)

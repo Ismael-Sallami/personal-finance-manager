@@ -48,6 +48,14 @@ def _net_worth_parts(db: Session) -> tuple[float, float]:
     return inv_value, total_banks(db)
 
 
+def charted_only(q):
+    """Leave out the snapshots before HISTORY_FROM: taken before every account was added,
+    on a chart they would look like money that suddenly appeared."""
+    if settings.history_from.strip():
+        q = q.where(NetWorthSnapshot.date >= date.fromisoformat(settings.history_from.strip()))
+    return q
+
+
 def snapshot_today(db: Session) -> NetWorthSnapshot:
     """Upsert today's net worth snapshot (investments + banks).
 
@@ -296,11 +304,12 @@ def build_dashboard(db: Session, year: int | None = None, month: int | None = No
     # --- Net worth over time: the snapshot series. Falls back to grouping by
     # valuation date while no snapshot exists yet. ---
     snaps = db.execute(
-        select(NetWorthSnapshot.date, NetWorthSnapshot.total)
+        charted_only(select(NetWorthSnapshot.date, NetWorthSnapshot.total))
         .order_by(NetWorthSnapshot.date)
     ).all()
     if snaps:
         evo_labels = [d.strftime("%d/%m/%y") for d, _ in snaps]
+        evo_dates = [d.isoformat() for d, _ in snaps]
         evo_data = [round(_f(s), 2) for _, s in snaps]
     else:
         evo = db.execute(
@@ -309,6 +318,7 @@ def build_dashboard(db: Session, year: int | None = None, month: int | None = No
             .order_by(Investment.valued_on)
         ).all()
         evo_labels = [d.strftime("%d/%m/%y") for d, _ in evo]
+        evo_dates = [d.isoformat() for d, _ in evo]
         evo_data = [round(_f(s), 2) for _, s in evo]
 
     return {
@@ -333,7 +343,7 @@ def build_dashboard(db: Session, year: int | None = None, month: int | None = No
                          "income": [round(x, 2) for x in cf_i]},
             "categories": {"labels": cat_labels, "data": cat_data},
             "split": {"labels": split_labels, "data": split_data},
-            "net_worth": {"labels": evo_labels, "data": evo_data},
+            "net_worth": {"labels": evo_labels, "data": evo_data, "dates": evo_dates},
         },
         "owner": settings.report_owner,
         "has_data": bool(invs or any(cf_e) or any(cf_i) or banks),

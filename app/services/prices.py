@@ -9,7 +9,7 @@ nothing changes.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
@@ -30,36 +30,11 @@ def crypto_symbol(asset: str) -> str | None:
     return CRYPTO_EUR.get(base)
 
 
-def _to_decimal(x) -> Decimal | None:
-    try:
-        return Decimal(str(x))
-    except (InvalidOperation, ValueError, TypeError):
-        return None
-
-
 def fetch_price(symbol: str) -> Decimal | None:
-    """Last price of a Yahoo symbol. None when it cannot be fetched."""
-    if not symbol:
-        return None
-    try:
-        import yfinance as yf
-    except Exception:
-        return None
-    try:
-        ticker = yf.Ticker(symbol)
-        # fast_info avoids downloading the whole history.
-        price = None
-        try:
-            price = ticker.fast_info.get("last_price")
-        except Exception:
-            price = None
-        if not price:
-            hist = ticker.history(period="5d")
-            if not hist.empty:
-                price = float(hist["Close"].dropna().iloc[-1])
-        return _to_decimal(price) if price else None
-    except Exception:
-        return None
+    """Last price IN EUROS of a Yahoo symbol. None when it cannot be fetched."""
+    from app.services.portfolio import quote
+    q = quote(symbol) if symbol else None
+    return q[0] if q else None
 
 
 def refresh_position(inv: Investment) -> bool:

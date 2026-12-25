@@ -94,14 +94,8 @@ def choose_category(amount: Decimal, letter: str = "e", everything: bool = False
     return f"<b>{money(amount)}</b> · {what}", _kb(rows)
 
 
-def cash_total(db) -> Decimal:
-    return db.scalar(select(func.sum(BankAccount.balance)).where(
-        BankAccount.kind == "cash")) or Decimal("0")
-
-
 def _save(letter: str, cents: int, h: str, card: tuple) -> tuple[str, dict | None]:
     from app.services import duplicates
-    from app.services.bank_sync import move_cash
     if card in _SAVED:
         return "✅ It was already saved.", None
     kind, amount, today = ("expense" if letter == "e" else "income"), Decimal(cents) / 100, date.today()
@@ -113,10 +107,7 @@ def _save(letter: str, cents: int, h: str, card: tuple) -> tuple[str, dict | Non
         tx = Transaction(date=today, year=today.year, month=today.month, category=cat, kind=kind,
                          amount=amount, note="telegram")
         db.add(tx)
-        before = cash_total(db)
-        wallet = move_cash(db, amount if kind == "income" else -amount)
-        moved = (Decimal(wallet.balance) - before) if wallet else Decimal("0")
-        tx.note = duplicates.hand_note(moved, amount)
+        wallet, moved = duplicates.record_in_cash(db, tx)
         db.commit()
         _SAVED[card] = True
         while len(_SAVED) > 50:

@@ -1,84 +1,51 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}Finance Manager{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/img/icon.svg">
   <link rel="alternate icon" href="/static/img/favicon.ico">
   <link rel="apple-touch-icon" href="/static/img/app-icon-180.png">
   <link rel="manifest" href="/static/manifest.json">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Finance">
-  <meta name="theme-color" content="#0b0f17">
-  <link rel="stylesheet" href="/static/css/app.css">
-  {% if user %}<script src="/static/js/chart-4.4.7.js"></script>{% endif %}
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161a20" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="/static/css/web.css?v=1">
+  {% if user %}<script src="/static/js/chart-4.4.7.js" defer></script>
+  <script src="/static/js/web.js?v=1" defer></script>{% endif %}
 </head>
-<body class="bg-bg text-slate-100 min-h-screen">
+<body data-symbol="{{ CURRENCY }}">
 {% if user %}
-<div class="flex min-h-screen">
-  <!-- Backdrop, only on mobile while the drawer is open -->
-  <div id="navBackdrop" onclick="toggleNav(false)"
-       class="fixed inset-0 bg-black/60 z-20 hidden md:hidden"></div>
-
-  <!-- Sidebar / drawer -->
-  <aside id="sidebar"
-         class="fixed inset-y-0 left-0 w-60 shrink-0 bg-panel border-r border-white/5 flex flex-col
-                z-30 -translate-x-full transition-transform duration-200
-                md:static md:translate-x-0">
-    <div class="px-6 py-6">
-      <div class="text-xl font-extrabold tracking-tight">
-        <span class="text-accent">●</span> Finance Manager
-      </div>
-      <div class="text-[11px] text-ok mt-1 font-mono">● online 24/7</div>
-    </div>
-    <nav class="flex-1 py-2 text-sm overflow-y-auto">
-      {% set items = [
-        ('dashboard','/','Home','▦'),
-        ('expenses','/expenses','Expenses / Income','€'),
-        ('investments','/investments','Investments','📈'),
-        ('banks','/banks','Banks','🏦'),
-        ('reports','/reports','Reports','📄'),
-      ] %}
-      {% for key,url,label,icon in items %}
-      <a href="{{ url }}" onclick="toggleNav(false)" class="nav-link flex items-center gap-3 px-6 py-3 text-dim hover:text-white transition {{ 'active' if active==key else '' }}">
-        <span class="w-5 text-center">{{ icon }}</span>{{ label }}
-      </a>
-      {% endfor %}
-    </nav>
-    <form action="/logout" method="post" class="p-4 border-t border-white/5">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="w-full text-left text-xs text-dim hover:text-danger transition">⏻ Log out ({{ user.email }})</button>
-    </form>
-  </aside>
-
-  <!-- Main -->
-  <main class="flex-1 min-w-0">
-    <header class="glass sticky top-0 z-10 border-b border-white/5 px-4 sm:px-8 py-4 flex items-center gap-3">
-      <button onclick="toggleNav(true)" aria-label="Open menu"
-              class="md:hidden text-2xl leading-none text-dim hover:text-white transition -ml-1">☰</button>
-      <h1 class="text-lg font-semibold flex-1 truncate">{% block header %}{% endblock %}</h1>
-      <div class="hidden sm:block text-xs text-dim font-mono">{{ now_str if now_str }}</div>
-    </header>
-    <div class="p-4 sm:p-8">
-      {% if request.query_params.get('error') == 'amount' %}
-      <div role="alert" class="glass border border-danger/30 rounded-2xl p-4 mb-6 text-sm text-danger">Nothing was saved: I do not understand the amount. Write it as 1500.50 or 1,500.50.</div>
-      {% endif %}
-      {% block content %}{% endblock %}
-    </div>
-  </main>
-</div>
-<script>
-  function toggleNav(open){
-    var s=document.getElementById('sidebar'), b=document.getElementById('navBackdrop');
-    if(!s) return;
-    if(open){ s.classList.remove('-translate-x-full'); b.classList.remove('hidden'); }
-    else    { s.classList.add('-translate-x-full');    b.classList.add('hidden'); }
-  }
-</script>
+<header class="topbar"><div>
+  <a class="brand" href="/">Finance Manager</a>
+  <nav class="nav" aria-label="Sections">
+    {% for key, url, label, icon in [
+      ('dashboard', '/', 'Home', 'M4 11l8-7 8 7v9h-5v-6H9v6H4z'),
+      ('expenses', '/expenses', 'Entries', 'M7 4v15m0 0l-3-3m3 3l3-3M17 20V5m0 0l-3 3m3-3l3 3'),
+      ('investments', '/investments', 'Investments', 'M4 17l5-6 4 3 7-9m0 0h-5m5 0v5'),
+      ('banks', '/banks', 'Accounts', 'M4 10l8-6 8 6M5 10h14M7 10v7m5-7v7m5-7v7M4 20h16'),
+      ('reports', '/reports', 'Reports', 'M7 3h7l4 4v14H7zM14 3v5h4M10 12h5m-5 4h5'),
+    ] %}
+    <a href="{{ url }}" {% if active == key %}aria-current="page"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <form action="/logout" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="plain small">Log out</button>
+  </form>
+</div></header>
+<main class="page">
+  {% set error = request.query_params.get('error') %}
+  {% if error == 'amount' %}<p class="notice" role="alert">Nothing was saved: I do not understand the amount or the date. Write the amount as 1500.50 or 1,500.50.</p>{% endif %}
+  {% if error == 'balance' %}<p class="notice" role="alert">Nothing was saved: that balance is not possible. The total of a platform has to include the cash you keep in it.</p>{% endif %}
+  {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
+  {% block content %}{% endblock %}
+</main>
 {% else %}
   {% block auth %}{% endblock %}
 {% endif %}
-{% block scripts %}{% endblock %}
 </body>
 </html>

@@ -1079,7 +1079,7 @@ def _insert_entries(parsed) -> str:
     """Insert the confirmed entries and return the summary (sync)."""
     from app.models import Transaction
     from app.services.bank_sync import move_cash
-    from app.services.bot_add import cash_total
+    from app.services.duplicates import cash_total
     today = _today()
     year, month = _pasted_period(parsed, today)
     label = f"{MONTHS[month]} {year}" if year != today.year else MONTHS[month]

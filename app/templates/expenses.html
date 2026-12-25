@@ -1,105 +1,69 @@
-{% extends "base.html" %}
-{% block title %}Expenses · {{ month|month }} {{ year }}{% endblock %}
-{% block header %}Expenses and income{% endblock %}
+{% extends "base.html" %}{% import "_parts.html" as p %}
+{% block title %}Entries · {{ month|month }} {{ year }}{% endblock %}
 {% block content %}
-
-<!-- Month / year picker -->
-<div class="flex flex-wrap items-center gap-3 mb-6">
-  <form method="get" action="/expenses" class="flex gap-2">
-    <select name="month" onchange="this.form.submit()" class="bg-panel2 border border-white/10 rounded-lg px-3 py-2 text-sm">
-      {% for m in range(1,13) %}<option value="{{ m }}" {{ 'selected' if m==month }}>{{ m|month }}</option>{% endfor %}
-    </select>
-    <select name="year" onchange="this.form.submit()" class="bg-panel2 border border-white/10 rounded-lg px-3 py-2 text-sm">
-      {% for y in years %}<option value="{{ y }}" {{ 'selected' if y==year }}>{{ y }}</option>{% endfor %}
-      {% if year not in years %}<option value="{{ year }}" selected>{{ year }}</option>{% endif %}
-    </select>
-  </form>
-  <a href="/expenses/yearly?year={{ year }}" class="text-sm text-accent hover:underline ml-auto">Yearly summary →</a>
-</div>
-
-<!-- KPIs -->
-<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-  <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-xs text-dim">INCOME</div><div class="text-2xl font-bold text-ok">{{ total_income|money }}</div></div>
-  <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-xs text-dim">EXPENSES</div><div class="text-2xl font-bold text-danger">{{ total_expense|money }}</div></div>
-  <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-xs text-dim">SAVED</div><div class="text-2xl font-bold {{ 'text-ok' if balance>=0 else 'text-danger' }}">{{ balance|money }}</div>{% if total_invested > 0 %}<div class="text-xs text-dim mt-1">{{ total_invested|money }} invested</div>{% endif %}</div>
-</div>
-
-<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-  <!-- Table + entry form -->
-  <div class="lg:col-span-2 space-y-4">
-    <div class="glass rounded-2xl p-5 border border-white/10">
-      <div class="text-sm font-semibold mb-3">Add entry</div>
-      <form method="post" action="/expenses/add" class="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
-        <select name="kind" class="col-span-2 sm:col-span-1 bg-panel2 border border-white/10 rounded-lg px-2 py-2 text-sm">
-          <option value="expense">Expense</option><option value="income">Income</option>
-        </select>
-        <input name="category" placeholder="Category" required class="col-span-2 bg-panel2 border border-white/10 rounded-lg px-2 py-2 text-sm">
-        <input name="amount" placeholder="0.00" required class="bg-panel2 border border-white/10 rounded-lg px-2 py-2 text-sm">
-        <input name="day" type="number" min="1" max="28" value="1" class="bg-panel2 border border-white/10 rounded-lg px-2 py-2 text-sm" title="Day">
-        <button class="bg-accent text-bg font-semibold rounded-lg px-3 py-2 text-sm hover:brightness-110">+ Add</button>
-      </form>
-    </div>
-
-    <div class="glass rounded-2xl border border-white/10 overflow-hidden">
-      <div class="overflow-x-auto">
-      <table class="w-full text-sm whitespace-nowrap">
-        <thead class="text-dim text-xs uppercase border-b border-white/10">
-          <tr><th class="text-left px-4 py-3">Category</th><th class="text-left px-4 py-3">Kind</th><th class="text-right px-4 py-3">Amount</th><th class="px-4 py-3"></th></tr>
-        </thead>
-        <tbody>
-          {% for t in txs %}
-          <tr class="border-b border-white/5 hover:bg-white/5">
-            <td class="px-4 py-2.5">{{ t.category }}{% if t.note %}<span class="text-dim text-xs"> · {{ t.note }}</span>{% endif %}</td>
-            <td class="px-4 py-2.5"><span class="text-xs px-2 py-0.5 rounded-full {{ 'bg-ok/15 text-ok' if t.kind=='income' else 'bg-danger/15 text-danger' }}">{{ t.kind }}</span></td>
-            <td class="px-4 py-2.5 text-right font-mono">{{ t.amount|money }}</td>
-            <td class="px-4 py-2.5 text-right">
-              <form method="post" action="/expenses/delete/{{ t.id }}" onsubmit="return confirm('Delete?')">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
-                <button class="text-dim hover:text-danger text-xs">✕</button>
-              </form>
-            </td>
-          </tr>
-          {% else %}
-          <tr><td colspan="4" class="px-4 py-8 text-center text-dim">No entries this month.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
+<div class="heading"><h1>Entries</h1>{{ p.period('/expenses', year, month, years) }}</div>
+<section class="card"><dl class="stats">
+  <div><dt>Income</dt><dd>{{ total_income|money }}</dd></div>
+  <div><dt>Expenses</dt><dd>{{ total_expense|money }}</dd></div>
+  <div><dt>Saved</dt><dd class="{{ p.tone(balance) }}">{{ balance|signed }}</dd>{% if total_invested > 0 %}<div class="note">{{ total_invested|money }} invested</div>{% endif %}</div>
+</dl></section>
+<br>
+<div class="columns">
+  <div class="stack">
+    <section class="card">
+      <details class="more"><summary>Add an entry</summary>
+        <form method="post" action="/expenses/add" class="fields">
+          {{ p.csrf(csrf_token) }}
+          <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+          <label>Kind<select name="kind"><option value="expense">Expense</option><option value="income">Income</option></select></label>
+          <label>Amount ({{ CURRENCY }})<input name="amount" inputmode="decimal" placeholder="12.50" required></label>
+          <label>Category<input name="category" list="categories" required autocomplete="off"></label>
+          <label>Date<input type="date" name="day_of" value="{{ suggested_day }}" required></label>
+          {% if is_current_month and has_cash %}<label class="check wide"><input type="checkbox" name="cash" checked>In cash: update what you carry</label>{% endif %}
+          <button>Save</button>
+        </form>
+        <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+        {% if bank_mode %}<p class="note">Card payments come in from the bank on their own: no need to type them.</p>{% endif %}
+      </details>
+      <label>Search<input id="search" type="search" placeholder="Shop, person or category" autocomplete="off"></label>
+      {% if n_internal %}<label class="check"><input type="checkbox" id="internal">Also show {{ n_internal }} transfer{{ 's' if n_internal > 1 }} between your accounts</label>{% endif %}
+    </section>
+    <section class="card flush">
+      {% for day, rows in txs|groupby('date')|reverse %}
+      <div class="block"><div class="day">{{ day.month|month }} {{ day.day }}</div>
+        {% for t in rows|sort(attribute='id', reverse=True) %}
+        {% set note = '' if not t.note or t.note == 'imported' or t.note.split(':')[0] == 'telegram' else t.note %}
+        {% set name = note or t.merchant or t.category %}
+        {% set internal = t.kind not in ('expense', 'income') %}
+        <div class="entry" data-text="{{ (name ~ ' ' ~ t.category ~ ' ' ~ (t.merchant or ''))|lower }}" {% if internal %}data-internal="1"{% endif %}>
+          <span class="name">{{ name }}<br><span class="note">{{ t.kind|capitalize if internal else (t.category if name != t.category else 'Typed by hand') }}{% if t.account %} · {{ t.account }}{% endif %}</span></span>
+          <span class="num {{ 'up' if t.kind == 'income' or (t.kind == 'expense' and t.amount < 0) }}">{{ t.amount|money if internal else (t.amount if t.kind == 'income' else -t.amount)|signed }}</span>
+          <form method="post" action="/expenses/delete/{{ t.id }}" data-confirm="Delete {{ name }}, {{ t.amount|money }}?">
+            {{ p.csrf(csrf_token) }}<input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+            <button class="cross" aria-label="Delete {{ name }}">✕</button>
+          </form>
+        </div>
+        {% endfor %}
       </div>
-    </div>
-
-    <!-- Paste the month as text -->
-    <div class="glass rounded-2xl p-5 border border-white/10">
-      <div class="text-sm font-semibold mb-1">Paste this month</div>
-      <p class="text-xs text-dim mb-3">Paste your notes (bullets <span class="font-mono">-</span> <span class="font-mono">•</span> <span class="font-mono">*</span>) and the arithmetic is worked out for you.
-        Example: <span class="font-mono text-dim">- Groceries: 15-1+3</span> → 17. Default kind: expense. You preview before saving.</p>
-      <form method="post" action="/expenses/import/preview" class="space-y-2">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
-        <textarea name="text" rows="6" placeholder="{{ month|month }}&#10;- Expense: Groceries: 8.53+1+26.25&#10;- Income: Salary: 1200"
-          class="w-full bg-panel2 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono"></textarea>
-        <button class="bg-accent2 text-white font-semibold rounded-lg px-4 py-2 text-sm hover:brightness-110">Preview →</button>
-      </form>
-    </div>
+      {% endfor %}
+      <p class="empty" id="nothing" {{ 'hidden' if txs }}>No entries to show.</p>
+    </section>
   </div>
-
-  <!-- Charts -->
-  <div class="space-y-4">
-    <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-sm font-semibold mb-3">Expenses by category</div><div class="relative h-56"><canvas id="cg"></canvas></div></div>
-    <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-sm font-semibold mb-3">Income by category</div><div class="relative h-56"><canvas id="ci"></canvas></div></div>
+  <div class="stack">
+    <section class="card"><h2>Expenses by category</h2>{{ p.categories(expense_categories, 'c-expense', True) }}</section>
+    <section class="card"><h2>Where income came from</h2>{{ p.categories(income_categories, 'c-income', True) }}</section>
+    <section class="card">
+      <a href="/expenses/yearly?year={{ year }}">See the whole of {{ year }}</a>
+      <details class="more"><summary>Paste a list of expenses</summary>
+        <form method="post" action="/expenses/import/preview" class="stack">
+          {{ p.csrf(csrf_token) }}
+          <input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="month" value="{{ month }}">
+          <label>One expense per line. Sums are worked out and you review it before saving.
+            <textarea name="text" rows="6" required placeholder="- Groceries: 8.53+1+26.25&#10;- Income: Work: 1200"></textarea></label>
+          <button>Review</button>
+        </form>
+      </details>
+    </section>
   </div>
 </div>
-{% endblock %}
-
-{% block scripts %}
-<script>
-  const G = {{ chart_expenses|tojson }}, I = {{ chart_incomes|tojson }};
-  Chart.defaults.color = '#8aa0b2';
-  const pal = ['#ff4d6d','#ffb703','#7c5cff','#4dabf7','#f783ac','#00e5ff','#63e6be','#b197fc','#ffa94d'];
-  const palG = ['#00ff95','#00e5ff','#63e6be','#4dabf7','#b2f2bb'];
-  if (G.labels.length) new Chart(cg, {type:'doughnut', data:{labels:G.labels, datasets:[{data:G.data, backgroundColor:pal}]}, options:{responsive:true, maintainAspectRatio:false, plugins:{legend:{position:'bottom'}}}});
-  if (I.labels.length) new Chart(ci, {type:'doughnut', data:{labels:I.labels, datasets:[{data:I.data, backgroundColor:palG}]}, options:{responsive:true, maintainAspectRatio:false, plugins:{legend:{position:'bottom'}}}});
-</script>
 {% endblock %}

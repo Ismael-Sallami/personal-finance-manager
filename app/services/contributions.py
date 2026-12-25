@@ -33,13 +33,16 @@ def contribute(db: Session, inv: Investment, amount: Decimal,
     """Apply a contribution to a position. Does not commit; the caller does.
 
     - `invested += amount` (accumulated cost).
-    - with `units`: `quantity += units`.
+    - `quantity += units` (estimated with the last price when they are not given).
     - auto valued with a symbol -> revalue at market price. Otherwise the money
       goes straight into the value (`current_value += amount`) and the user
       adjusts the real market value later.
     """
     amount = Decimal(amount or 0)
     inv.invested = Decimal(inv.invested or 0) + amount
+    if not units and inv.auto_value and inv.quantity and inv.current_price:
+        # Without units they are estimated: otherwise the new money would look like a loss.
+        units = (amount / Decimal(inv.current_price)).quantize(Decimal("0.000001"))
     if units:
         inv.quantity = Decimal(inv.quantity or 0) + Decimal(units)
 

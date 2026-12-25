@@ -8,7 +8,7 @@ How the app is put together and why. Written for someone who just cloned the rep
 
 ```mermaid
 flowchart LR
-    Web["Web Browser<br/>(Tailwind + Chart.js)"] -->|Session + CSRF| App["FastAPI App<br/>(app/routers/)"]
+    Web["Web Browser<br/>(plain CSS/JS + Chart.js)"] -->|Session + CSRF| App["FastAPI App<br/>(app/routers/)"]
     TG["Telegram Bot API<br/>(/tg/webhook)"] -->|X-Telegram-Bot-Api-Secret-Token| App
     Cron["External Cron / APScheduler<br/>(/tasks/*)"] -->|X-Tasks-Token| App
 

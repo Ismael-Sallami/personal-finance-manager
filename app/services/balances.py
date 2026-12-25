@@ -121,7 +121,8 @@ def overview(db: Session, today: date | None = None) -> dict:
             continue
         groups.append({
             "key": g, "title": title, "total": str(sum((b.value for b in rows), ZERO)),
-            "rows": [{"name": b.name, "value": str(b.value), "status": _status(b, today),
+            "rows": [{"key": b.key, "automatic": b.automatic,
+                      "name": b.name, "value": str(b.value), "status": _status(b, today),
                       "note": _note(b, today), "detail": breakdown(b)} for b in rows]})
     return {"total": str(sum((b.value for b in everything), ZERO)), "groups": groups,
             "symbol": settings.currency_symbol}

@@ -1,6 +1,9 @@
 """Investments: upload a statement -> preview and value -> save the P&L."""
+import asyncio
+import re
 from datetime import date
 from decimal import Decimal
+from html import unescape
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse
@@ -11,14 +14,16 @@ from app.db import get_session
 from app.models import BrokerImport, Investment, User
 from app.security import get_csrf_token, validate_csrf
 from app.services import contributions, portfolio
-from app.services.aggregation import latest_investments, snapshot_today
+from app.services.aggregation import snapshot_today
 from app.services.amounts import read_amount
+from app.services.bot_portfolio import import_file
+from app.services.investments_view import view
 from app.services.parsers.broker_types import D
 from app.services.parsers.dispatch import BROKERS, parse
 from app.services.pnl import total_profit
 from app.services.prices import crypto_symbol, refresh_all, refresh_position
 from app.services.symbol_lookup import isin_to_yahoo
-from app.templating import templates
+from app.templating import money, templates
 
 router = APIRouter(prefix="/investments")
 
@@ -55,30 +60,49 @@ def _resolve_and_value(inv: Investment) -> None:
         )
 
 
+def _page(request: Request, user: User, db: Session, message: str | None = None):
+    return templates.TemplateResponse(
+        "investments.html",
+        {"request": request, "user": user, "active": "investments",
+         "csrf_token": get_csrf_token(request), "v": view(db), "message": message},
+    )
+
+
 @router.get("")
 def index(
     request: Request,
     user: User = Depends(require_user),
     db: Session = Depends(get_session),
 ):
-    positions = latest_investments(db)
-    by_broker: dict[str, list[Investment]] = {}
-    for p in positions:
-        by_broker.setdefault(p.broker, []).append(p)
+    return _page(request, user, db)
 
-    totals = {
-        "value": sum((p.current_value for p in positions), Decimal("0")),
-        "invested": sum((p.invested for p in positions), Decimal("0")),
-        "profit": sum((p.profit for p in positions), Decimal("0")),
-    }
-    return templates.TemplateResponse(
-        "investments.html",
-        {
-            "request": request, "user": user, "active": "investments",
-            "csrf_token": get_csrf_token(request),
-            "brokers": BROKERS, "by_broker": by_broker, "totals": totals,
-        },
-    )
+
+@router.post("/exact")
+def exact(
+    request: Request,
+    broker: str = Form(...),
+    asset: str = Form(...),
+    value: str = Form(...),
+    gain: str = Form(""),
+    csrf_token: str = Form(...),
+    user: User = Depends(require_user),
+    db: Session = Depends(get_session),
+):
+    """Add or correct a position with what the broker's app shows (like /adjust)."""
+    text = asset.strip()
+    if not validate_csrf(request, csrf_token) or broker not in portfolio.BROKERS.values() or not text:
+        return RedirectResponse("/investments", status_code=303)
+    amount, profit = read_amount(value), (read_amount(gain) if gain.strip() else None)
+    if amount is None or (gain.strip() and profit is None):
+        return RedirectResponse(ERROR, status_code=303)
+    isin = text.upper() if re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9]{9}[0-9]", text) else None
+    try:
+        inv = portfolio.adjust_position(db, broker, text, amount, profit, isin)
+    except ValueError as exc:
+        db.rollback()
+        return _page(request, user, db, f"Nothing was saved: {exc}.")
+    snapshot_today(db)
+    return _page(request, user, db, f"Saved: {inv.asset}, {money(inv.current_value)}.")
 
 
 @router.post("/refresh")
@@ -210,6 +234,9 @@ def position_edit(
         return RedirectResponse(ERROR, status_code=303)
     inv = db.get(Investment, inv_id)
     if inv:
+        if _num(quantity, thousands=False) != Decimal(inv.quantity or 0):
+            # Exact units: the adjustment to the confirmed total no longer applies.
+            portfolio.clear_adjustment(db, inv.broker)
         inv.asset = asset.strip() or inv.asset
         inv.quantity = _num(quantity, thousands=False)
         inv.invested = _num(invested)
@@ -240,6 +267,7 @@ def position_delete(
         if inv:
             db.delete(inv)
             db.commit()
+            snapshot_today(db)
     return RedirectResponse("/investments", status_code=303)
 
 
@@ -255,7 +283,7 @@ async def upload(
     if not validate_csrf(request, csrf_token) or broker not in BROKERS:
         return RedirectResponse("/investments", status_code=303)
 
-    content = await file.read()
+    content = await file.read(MAX_BYTES + 1)
     if len(content) > MAX_BYTES:
         return templates.TemplateResponse(
             "investments_preview.html",
@@ -265,6 +293,11 @@ async def upload(
              "filename": file.filename},
             status_code=400,
         )
+
+    if broker in portfolio.BROKERS.values():  # the same reader as the bot
+        reply = await asyncio.to_thread(import_file, (file.filename or "").lower(), content, db)
+        reply = reply.split("\n\nView in")[0]
+        return _page(request, user, db, unescape(re.sub(r"<[^>]+>", "", reply)))
 
     result = parse(broker, content)
     return templates.TemplateResponse(

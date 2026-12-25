@@ -1,5 +1,6 @@
 """Bank account CRUD and the consolidated net worth (in-memory DB)."""
 from datetime import date
+import re
 from decimal import Decimal
 
 import pytest
@@ -103,4 +104,8 @@ def test_total_leaves_out_investment_accounts(client):
     db.add(BankAccount(name="Trade Republic", kind="investment", balance=Decimal("3000")))
     db.commit()
     r = c.get("/banks")
-    assert r.status_code == 200 and "500.00" in r.text and "3,500.00" not in r.text
+    # Banks and investments apart; at the top, the same total as on the home page.
+    assert r.status_code == 200
+    assert re.search(r'Banks</h2><h2 class="num">500.00 €', r.text)
+    assert re.search(r'Investments</h2><h2 class="num">3,000.00 €', r.text)
+    assert '<div class="figure">3,500.00 €' in r.text

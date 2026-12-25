@@ -1,7 +1,10 @@
 """Shared Jinja2 instance with the template filters used across the app."""
+from datetime import date
+from decimal import Decimal
+
 from fastapi.templating import Jinja2Templates
 
-from app.config import APP_ROOT
+from app.config import APP_ROOT, settings
 from app.format import money, pct
 
 templates = Jinja2Templates(directory=str(APP_ROOT / "app" / "templates"))
@@ -16,10 +19,34 @@ def month_name(m: int) -> str:
     return MONTHS[m] if 1 <= int(m) <= 12 else str(m)
 
 
+def period(year: int | None, month: int | None) -> tuple[int, int]:
+    """Year and month asked for in the URL, or today's when missing or impossible."""
+    today = date.today()
+    return (year if year and 2000 <= year <= 2100 else today.year,
+            month if month and 1 <= month <= 12 else today.month)
+
+
+def signed(value, suffix: str | None = None) -> str:
+    """+1,234.56 € / −1,234.56 €: always with its sign, for gains and changes."""
+    if value is None:
+        return "—"
+    d = Decimal(str(value)).quantize(Decimal("0.01"))
+    suffix = f" {settings.currency_symbol}" if suffix is None else suffix
+    return f"{'+' if d > 0 else '−' if d < 0 else ''}{abs(d):,.2f}{suffix}"
+
+
+def units(value) -> str:
+    """Units without padding zeros: 11.046161."""
+    return f"{Decimal(str(value or 0)):.6f}".rstrip("0").rstrip(".")
+
+
 templates.env.filters["money"] = money
+templates.env.filters["signed"] = signed
+templates.env.filters["units"] = units
 templates.env.filters["month"] = month_name
 templates.env.filters["pct"] = pct
 templates.env.globals["MONTHS"] = MONTHS
+templates.env.globals["CURRENCY"] = settings.currency_symbol
 
 
 # --- TemplateResponse signature shim ---

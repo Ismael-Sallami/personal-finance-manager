@@ -3,6 +3,8 @@
 Every value that changes between users lives here, so the code never carries
 personal data or machine-specific paths.
 """
+import os
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,8 +38,11 @@ class Settings(BaseSettings):
     # --- Display ---
     report_owner: str = "Account owner"
     currency_symbol: str = "€"
-    # Timezone the scheduled jobs run in (IANA name).
+    # Timezone of the scheduled jobs and of what counts as "today" (IANA name).
     timezone: str = "UTC"
+    # First day (yyyy-mm-dd) of the history charts, for when the first snapshots were taken
+    # before every account was added. Empty = all of them. Nothing is deleted.
+    history_from: str = ""
 
     # --- Investments: ISIN -> ticker lookup (OpenFIGI, optional) ---
     openfigi_api_key: str = ""
@@ -109,3 +114,7 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+if settings.timezone != "UTC" and hasattr(time, "tzset"):  # servers run in UTC; not on Windows
+    os.environ["TZ"] = settings.timezone
+    time.tzset()
