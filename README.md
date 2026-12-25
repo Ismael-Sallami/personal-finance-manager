@@ -136,8 +136,8 @@ cd informe && make        # rebuild it (needs a LaTeX distribution)
   with a chart.
 
 **Telegram bot**
-- Five commands and a fixed row of buttons: `/menu`, `/money`, `/month`,
-  `/pending`, `/settings`.
+- Six commands and a fixed row of buttons: `/menu`, `/money`, `/month`,
+  `/pending`, `/settings`, `/web`.
 - Type an amount and tap the category; undo with one tap. Pasted notes get a
   Confirm/Cancel preview before anything is saved.
 - All your money on one screen, in the chat or full screen (Telegram Mini App).
@@ -345,7 +345,7 @@ Create a bot with [@BotFather](https://t.me/botfather), put the token in
 | `/sync`, `/connections` | Bank mode: fetch now, connected banks and days left |
 | `/connect`, `/disconnect` | Bank mode: connect, renew or revoke a bank |
 
-Typing `/` suggests only `/menu`, `/money`, `/month`, `/pending` and `/settings`;
+Typing `/` suggests only `/menu`, `/money`, `/month`, `/pending`, `/settings`, `/web`;
 the rest still work when typed and are reachable from buttons.
 
 A bare amount asks for the category; any other text is read as expense lines and
@@ -358,6 +358,8 @@ previewed before saving.
 - Password hashed with **bcrypt**; session in a signed `httponly` cookie with
   `samesite=lax` (plus `secure` in production). It lasts 30 days and changing the
   password closes every open session.
+- Sign in with a single-use, 5-minute code from the bot. Every sign-in is notified,
+  with a button that closes all sessions and turns the password off.
 - The bot answers nobody until `TELEGRAM_CHAT_ID` is set.
 - The Telegram Mini App is read-only and checks Telegram's signature on every request.
 - Nothing is loaded from third parties on the website, and the bot and cron tokens

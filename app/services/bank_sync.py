@@ -523,7 +523,7 @@ def remember_deleted(db: Session, external_id: str) -> None:
 
 def user_rules(db: Session) -> dict[str, str]:
     return {r.pattern: r.category for r in db.scalars(select(CategoryRule)).all()
-            if not r.pattern.startswith((IBAN_PREFIX, PREPAID_PREFIX, "split:", "adjust:",
+            if not r.pattern.startswith((IBAN_PREFIX, PREPAID_PREFIX, "split:", "adjust:", "web:",
                                          DELETED_PREFIX))}
 
 

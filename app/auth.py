@@ -10,14 +10,16 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.models import User
 from app.security import verify_password
+from app.services import web_access
 
 SESSION_USER_KEY = "uid"
 SESSION_PASS_KEY = "pw"
 
 
-def _fingerprint(user: User) -> str:
-    """Ties the session to the password: changing it closes every open session."""
-    return hashlib.sha256(user.password_hash.encode()).hexdigest()[:24]
+def _fingerprint(db: Session, user: User) -> str:
+    """Ties the session to the password and the version: changing either closes them all."""
+    return hashlib.sha256(
+        (user.password_hash + web_access.version(db)).encode()).hexdigest()[:24]
 
 
 def authenticate(db: Session, email: str, password: str) -> User | None:
@@ -27,9 +29,10 @@ def authenticate(db: Session, email: str, password: str) -> User | None:
     return None
 
 
-def login_user(request: Request, user: User) -> None:
+def login_user(request: Request, user: User, db: Session) -> None:
+    request.session.clear()
     request.session[SESSION_USER_KEY] = user.id
-    request.session[SESSION_PASS_KEY] = _fingerprint(user)
+    request.session[SESSION_PASS_KEY] = _fingerprint(db, user)
 
 
 def logout_user(request: Request) -> None:
@@ -44,7 +47,7 @@ def current_user(
         return None
     user = db.get(User, uid)
     if user is None or not hmac.compare_digest(
-            str(request.session.get(SESSION_PASS_KEY, "")), _fingerprint(user)):
+            str(request.session.get(SESSION_PASS_KEY, "")), _fingerprint(db, user)):
         return None
     return user
 

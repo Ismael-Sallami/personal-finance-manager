@@ -39,9 +39,11 @@ def web_txt() -> tuple[str, dict | None]:
         "1. iPhone: open <b>Safari</b> and paste the address (Telegram's browser cannot add it). "
         "Android: open Chrome.\n"
         "2. Share → “Add to Home Screen”.\n"
-        "3. Open it from the icon, log in and let the phone save the password.\n\n"
+        "3. Open it from the icon and sign in with the code from the button below.\n\n"
         "It remembers you for 30 days since your last visit.")
-    return text, {"inline_keyboard": [[{"text": "🌐 Open the website", "url": base + "/"}]]}
+    return text, {"inline_keyboard": [
+        [{"text": "🔑 Sign-in code", "callback_data": "wl:code"}],
+        [{"text": "🌐 Open the website", "url": base + "/"}]]}
 
 
 def money_kb() -> dict:

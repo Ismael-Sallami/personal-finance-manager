@@ -143,7 +143,7 @@ def test_the_bot_explains_the_website(captured, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings, "public_base_url", "https://example.test/", raising=False)
     _run(bot.handle_update(_msg("/web")))
     text, kb = _last(captured)
-    assert "Safari" in text and kb["inline_keyboard"][0][0]["url"] == "https://example.test/"
+    assert "Safari" in text and kb["inline_keyboard"][1][0]["url"] == "https://example.test/"
     monkeypatch.setattr(settings, "public_base_url", "", raising=False)
     _run(bot.handle_update(_msg("/web")))
     assert _last(captured)[1] is None

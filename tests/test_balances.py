@@ -131,7 +131,7 @@ def test_entries_typed_while_waiting_for_a_balance(captured):  # noqa: F811
 
 def test_short_menu_and_old_commands_still_work(captured, monkeypatch):  # noqa: F811
     from app.services import bot_month
-    assert [c for c, _ in bot.COMMANDS] == ["menu", "money", "month", "pending", "settings"]
+    assert [c for c, _ in bot.COMMANDS] == ["menu", "money", "month", "pending", "settings", "web"]
     monkeypatch.setattr(settings, "public_base_url", "https://example.test/", raising=False)
     _run(bot.handle_update(_msg("/money")))
     assert _last(captured)[1]["inline_keyboard"][0][0]["web_app"] == {"url": "https://example.test/app"}
