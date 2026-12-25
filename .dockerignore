@@ -9,7 +9,6 @@ __pycache__/
 .git/
 .github/
 docs/
-tailwindcss-bin
 exports/
 *.xlsx
 *.pdf

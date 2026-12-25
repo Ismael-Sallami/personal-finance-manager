@@ -60,12 +60,14 @@ def test_home_has_the_breakdown_and_nothing_external(web):
     c, _ = web
     _login(c)
     r = c.get("/")
-    assert "🏦 Banks" in r.text and "130.00" in r.text and "Cash" in r.text
+    assert ">Banks</span>" in r.text and "130.00" in r.text and "Cash" in r.text
     for url in ("/", "/expenses", "/expenses/yearly", "/investments", "/banks", "/reports"):
         page = c.get(url)
         assert page.status_code == 200
         assert not re.search(r'<(script|link|img)[^>]+(src|href)="https?://', page.text), url
-        assert "https://" not in page.headers["content-security-policy"]
+        csp = page.headers["content-security-policy"]
+        assert "https://" not in csp and "script-src 'self';" in csp
+        assert not re.search(r"\son[a-z]+=|<script(?![^>]*(src=|application/json))", page.text), url
     for f in set(re.findall(r'(?:src|href)="(/static/[^"]+)"', r.text)):
         assert c.get(f).status_code == 200, f
     for icon in c.get("/static/manifest.json").json()["icons"]:

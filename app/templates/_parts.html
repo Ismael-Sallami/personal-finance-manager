@@ -1,0 +1,36 @@
+{% macro csrf(t) %}<input type="hidden" name="csrf_token" value="{{ t }}">{% endmacro %}
+{% macro tone(x) %}{{ 'up' if x and x > 0 else 'down' if x and x < 0 else '' }}{% endmacro %}
+{% macro percent(x) %}{% if x is not none %}{{ x|signed('%') }}{% endif %}{% endmacro %}
+
+{% macro period(action, year, month, years) %}
+{% set before = (year - 1, 12) if month == 1 else (year, month - 1) %}
+{% set after = (year + 1, 1) if month == 12 else (year, month + 1) %}
+<form class="period" method="get" action="{{ action }}">
+  <a class="button secondary" href="{{ action }}?year={{ before[0] }}&month={{ before[1] }}" aria-label="Previous month">‹</a>
+  <select name="month" data-submit aria-label="Month">{% for m in range(1, 13) %}<option value="{{ m }}" {{ 'selected' if m == month }}>{{ m|month }}</option>{% endfor %}</select>
+  <select name="year" data-submit aria-label="Year">{% for y in years %}<option {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}{% if year not in years %}<option selected>{{ year }}</option>{% endif %}</select>
+  <a class="button secondary" href="{{ action }}?year={{ after[0] }}&month={{ after[1] }}" aria-label="Next month">›</a>
+</form>
+{% endmacro %}
+
+{% macro ranges() %}
+<div class="ranges" role="group" aria-label="Chart period">
+  <button type="button" data-range="30" aria-pressed="false">1 month</button>
+  <button type="button" data-range="90" aria-pressed="true">3 months</button>
+  <button type="button" data-range="0" aria-pressed="false">All</button>
+</div>
+{% endmacro %}
+
+{% macro cashflow(year) %}
+<div class="heading"><h2>Income and expenses in {{ year }}</h2>
+  <div class="legend"><span class="dot c-income">Income</span><span class="dot c-expense">Expenses</span></div></div>
+<div class="plot tall"><canvas data-chart="bars" role="img" aria-label="Income and expenses of each month of {{ year }}"></canvas></div>
+{% endmacro %}
+
+{% macro categories(rows, class, clickable=False) %}
+{% set biggest = rows|map(attribute=1)|max if rows else 1 %}
+{% for name, value in rows %}
+<div class="row">{% if clickable %}<button type="button" class="plain" data-category="{{ name }}">{{ name }}</button>{% else %}<span>{{ name }}</span>{% endif %}<span class="num">{{ value|money }}</span></div>
+<div class="bar {{ class }}"><span style="width:{{ '%.1f'|format([value / biggest * 100, 0]|max) }}%"></span></div>
+{% else %}<p class="muted">Nothing in this period.</p>{% endfor %}
+{% endmacro %}

@@ -65,6 +65,10 @@ Bank mode in the Telegram bot.
 
 ![Month close](docs/media/bot-month-close.gif)
 
+The website on a phone (made-up data)
+
+![Home, investments, entries and accounts](docs/media/website.png)
+
 ---
 
 ## Full project report
@@ -92,6 +96,13 @@ cd informe && make        # rebuild it (needs a LaTeX distribution)
 - Import preview: fix categories and amounts before saving, then append to the
   month or replace it.
 - Monthly and yearly views with category and cashflow charts.
+
+**Website**
+- Made for the phone first: tabs at the bottom, light or dark following the device,
+  and it can be added to the home screen as an app.
+- The same total on Home and Accounts, split into banks, savings, investments and cash.
+- Tap an investment to see its cost, average price and units, contribute or correct it.
+- Entries by day with search and a filter by category.
 
 **Investments**
 - Import statements from **MyInvestor** (CSV), **Trade Republic** (PDF & transactions CSV) and
@@ -154,7 +165,7 @@ cd informe && make        # rebuild it (needs a LaTeX distribution)
 | Layer | Choice |
 |---|---|
 | Web | FastAPI, Jinja2 |
-| UI | Tailwind (compiled), Chart.js (self-hosted, no CDN) |
+| UI | Plain CSS and JavaScript, no build step; Chart.js (self-hosted, no CDN) |
 | Data | SQLAlchemy 2, Alembic, Postgres or SQLite |
 | Auth | bcrypt, signed session cookie, CSRF tokens |
 | Reports | openpyxl, reportlab, matplotlib |
@@ -209,7 +220,8 @@ Everything lives in `.env`. Nothing here is baked into the code.
 | `APP_USER_PASSWORD` | Login password for the seed script. | `admin` |
 | `REPORT_OWNER` | Name printed on generated reports. | `Account owner` |
 | `CURRENCY_SYMBOL` | Symbol shown next to every amount. | `€` |
-| `TIMEZONE` | IANA timezone the scheduled jobs run in. | `UTC` |
+| `TIMEZONE` | IANA timezone of the scheduled jobs and of "today". | `UTC` |
+| `HISTORY_FROM` | First day (`yyyy-mm-dd`) drawn on the history charts. | empty (all) |
 | `OPENFIGI_API_KEY` | Optional key for ISIN lookups (works without one). | empty |
 | `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather. Empty disables the bot. | empty |
 | `TELEGRAM_CHAT_ID` | Allowlist of chat ids, comma separated. | empty |
@@ -362,7 +374,8 @@ previewed before saving.
   with a button that closes all sessions and turns the password off.
 - The bot answers nobody until `TELEGRAM_CHAT_ID` is set.
 - The Telegram Mini App is read-only and checks Telegram's signature on every request.
-- Nothing is loaded from third parties on the website, and the bot and cron tokens
+- Nothing is loaded from third parties on the website, no script written inside a page
+  can run (`script-src 'self'`), and the bot and cron tokens
   are masked in the logs.
 - **CSRF token** on every POST form.
 - Per-IP sliding window on the login form, so brute force stops after a few
@@ -404,6 +417,7 @@ app/
   services/
     parsers/    myinvestor, traderepublic, kraken, dispatch
     reports/    excel.py  pdf.py  charts.py  generate.py
+    investments_view.py  balances.py  duplicates.py  amounts.py  web_access.py
     aggregation.py  pnl.py  prices.py  symbol_lookup.py  contributions.py
     backup.py   bot.py     bot_portfolio.py  extractos.py  expenses_parse.py
     bank_sync.py  enablebanking.py  insights.py  bot_banks.py

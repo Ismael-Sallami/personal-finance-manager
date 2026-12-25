@@ -10,8 +10,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
+from app.config import settings
 from app.db import get_session
-from app.models import Transaction, User
+from app.models import BankAccount, Transaction, User
 from app.security import get_csrf_token, validate_csrf
 from app.services.aggregation import (
     INVESTMENT_CATEGORIES,
@@ -20,8 +21,9 @@ from app.services.aggregation import (
     monthly_flow,
 )
 from app.services.amounts import read_amount
+from app.services.duplicates import record_in_cash
 from app.services.expenses_parse import parse_text
-from app.templating import templates
+from app.templating import period, templates
 
 router = APIRouter(prefix="/expenses")
 
@@ -46,13 +48,12 @@ def index(
     db: Session = Depends(get_session),
 ):
     today = date.today()
-    year = year or today.year
-    month = month or today.month
+    year, month = period(year, month)
 
     txs = db.scalars(
         select(Transaction)
         .where(Transaction.year == year, Transaction.month == month)
-        .order_by(Transaction.kind, Transaction.category)
+        .order_by(Transaction.date.desc(), Transaction.id.desc())
     ).all()
 
     by_cat = defaultdict(lambda: {"expense": Decimal("0"), "income": Decimal("0")})
@@ -69,8 +70,10 @@ def index(
         else:
             total_income += t.amount
 
-    expense_cat = {k: float(v["expense"]) for k, v in by_cat.items() if v["expense"]}
-    income_cat = {k: float(v["income"]) for k, v in by_cat.items() if v["income"]}
+    def by_amount(kind):
+        return sorted(((k, v[kind]) for k, v in by_cat.items() if v[kind]),
+                      key=lambda x: x[1], reverse=True)
+    is_current = (year, month) == (today.year, today.month)
 
     return templates.TemplateResponse(
         "expenses.html",
@@ -81,8 +84,14 @@ def index(
             "txs": txs,
             "total_expense": total_expense, "total_income": total_income,
             "balance": total_income - total_expense, "total_invested": total_invested,
-            "chart_expenses": {"labels": list(expense_cat.keys()), "data": list(expense_cat.values())},
-            "chart_incomes": {"labels": list(income_cat.keys()), "data": list(income_cat.values())},
+            "expense_categories": by_amount("expense"), "income_categories": by_amount("income"),
+            "n_internal": sum(t.kind not in ("expense", "income") for t in txs),
+            "is_current_month": is_current, "bank_mode": settings.bank_sync_enabled,
+            "has_cash": db.scalar(select(BankAccount.id).where(BankAccount.kind == "cash").limit(1)) is not None,
+            "suggested_day": today if is_current else date(year, month, 1),
+            "categories": db.scalars(select(Transaction.category).where(
+                Transaction.kind.in_(("expense", "income"))).distinct()
+                .order_by(Transaction.category)).all(),
         },
     )
 
@@ -96,6 +105,8 @@ def add(
     year: int = Form(...),
     month: int = Form(...),
     day: int = Form(1),
+    day_of: str = Form(""),
+    cash: str = Form(""),
     note: str = Form(""),
     csrf_token: str = Form(...),
     user: User = Depends(require_user),
@@ -110,13 +121,23 @@ def add(
     kind = "income" if kind == "income" else "expense"
     month = max(1, min(12, month))
     year = max(2000, min(2100, year))
-    # Capped at 28 so any month accepts the day without extra validation.
-    day = max(1, min(28, day))
-    db.add(Transaction(
-        date=date(year, month, day), year=year, month=month,
+    # `day` alone is capped at 28 so that any month accepts it; the page sends `day_of`.
+    when = date(year, month, max(1, min(28, day)))
+    if day_of:
+        try:
+            when = date.fromisoformat(day_of)
+        except ValueError:
+            return RedirectResponse(f"/expenses?year={year}&month={month}&error=amount",
+                                    status_code=303)
+    year, month = when.year, when.month
+    tx = Transaction(
+        date=when, year=year, month=month,
         category=category.strip() or "Uncategorised", kind=kind,
         amount=value, note=(note.strip() or None),
-    ))
+    )
+    db.add(tx)
+    if cash and (year, month) == (date.today().year, date.today().month):
+        record_in_cash(db, tx)
     db.commit()
     return RedirectResponse(f"/expenses?year={year}&month={month}", status_code=303)
 
@@ -234,8 +255,6 @@ def yearly(
         .group_by(Transaction.category)
         .order_by(func.sum(Transaction.amount).desc())
     ).all()
-    cat_labels = [c for c, _ in cat_rows]
-    cat_data = [float(s or 0) for _, s in cat_rows]
 
     return templates.TemplateResponse(
         "expenses_yearly.html",
@@ -248,6 +267,6 @@ def yearly(
             "total_incomes": round(sum(months_i), 2),
             "balance": round(sum(months_i) - sum(months_e), 2),
             "total_invested": invested_in_period(db, year, None),
-            "cat": {"labels": cat_labels, "data": cat_data},
+            "categories": [(c, s) for c, s in cat_rows if s],
         },
     )

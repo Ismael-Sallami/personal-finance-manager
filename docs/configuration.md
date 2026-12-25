@@ -19,7 +19,8 @@ Every setting defined in `app/config.py`:
 | `APP_USER_PASSWORD` | Single-user login password hashed with bcrypt by `scripts/seed.py`. | `admin` |
 | `REPORT_OWNER` | Display name printed on generated PDF reports and matched against counterparty names during bank sync. | `Account owner` |
 | `CURRENCY_SYMBOL` | Currency symbol displayed next to amounts across the web UI, bot, and reports. | `€` |
-| `TIMEZONE` | IANA timezone used by the in-process APScheduler (e.g. `Europe/Madrid`). | `UTC` |
+| `TIMEZONE` | IANA timezone of the in-process APScheduler and of what counts as "today" (e.g. `Europe/Madrid`). | `UTC` |
+| `HISTORY_FROM` | First day (`yyyy-mm-dd`) drawn on the history charts, for when the first snapshots were taken before every account was added. Nothing is deleted. | empty (all) |
 | `OPENFIGI_API_KEY` | Optional API key for ISIN-to-ticker lookups via OpenFIGI (works unauthenticated at a lower rate limit). | `""` (empty) |
 | `TELEGRAM_BOT_TOKEN` | Token from `@BotFather`. Empty disables the `/tg/webhook` router and bot registration. | `""` (empty) |
 | `TELEGRAM_CHAT_ID` | Comma-separated allowlist of authorised Telegram chat IDs. Leave empty temporarily during setup to reveal your `chat_id`. | `""` (empty) |

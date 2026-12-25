@@ -85,7 +85,7 @@ async def security_headers(request: Request, call_next):
     # CSP: everything is served from here, nothing from third parties.
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; "
         "style-src 'self' 'unsafe-inline'; "
         "font-src 'self'; form-action 'self'; "
         "img-src 'self' data:; "

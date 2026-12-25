@@ -8,7 +8,7 @@ import html
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.format import money
@@ -63,6 +63,21 @@ def detect(db: Session, today: date | None = None, only: int | None = None) -> l
             used.add(b.id)
             pairs.append((m.id, b.id))
     return [p for p in pairs if only is None or p[0] == only]
+
+
+def cash_total(db: Session) -> Decimal:
+    return db.scalar(select(func.sum(BankAccount.balance)).where(
+        BankAccount.kind == "cash")) or Decimal("0")
+
+
+def record_in_cash(db: Session, tx: Transaction) -> tuple[BankAccount | None, Decimal]:
+    """What is typed by hand leaves (or enters) your cash. Returns (account, what moved)."""
+    from app.services.bank_sync import move_cash
+    before = cash_total(db)
+    wallet = move_cash(db, tx.amount if tx.kind == "income" else -tx.amount)
+    moved = (Decimal(wallet.balance) - before) if wallet else Decimal("0")
+    tx.note = hand_note(moved, tx.amount)
+    return wallet, moved
 
 
 def give_cash_back(db: Session, m: Transaction) -> Decimal:

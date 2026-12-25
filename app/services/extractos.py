@@ -63,7 +63,9 @@ def _num_es(s: str | None) -> Decimal | None:
     s = re.sub(r"[^\d,.\-+]", "", s.strip())
     if not s:
         return None
-    s = s.replace(".", "").replace(",", ".")
+    # "13.13" or "0.9840" use a decimal dot; "1.270" is one thousand two hundred and seventy.
+    if not re.fullmatch(r"[-+]?(\d+\.(\d{1,2}|\d{4,})|0\.\d+)", s):
+        s = s.replace(".", "").replace(",", ".")
     try:
         return Decimal(s)
     except InvalidOperation:

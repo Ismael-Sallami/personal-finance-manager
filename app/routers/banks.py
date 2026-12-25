@@ -13,11 +13,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import require_user
+from app.config import settings
 from app.db import get_session
 from app.models import BankAccount, User
 from app.security import get_csrf_token, validate_csrf
 from app.services.aggregation import INVESTMENT_KIND, snapshot_today
 from app.services.amounts import read_amount
+from app.services.balances import confirm, overview
+from app.services.portfolio import investment_values
 from app.templating import templates
 
 router = APIRouter(prefix="/banks")
@@ -39,18 +42,47 @@ def index(
     user: User = Depends(require_user),
     db: Session = Depends(get_session),
 ):
-    accounts = db.scalars(select(BankAccount).order_by(BankAccount.balance.desc())).all()
-    banks = [a for a in accounts if a.kind != INVESTMENT_KIND]  # investing is not a balance
-    total = sum((a.balance for a in banks), Decimal("0"))
+    data = overview(db)
+    accounts = {f"c{a.id}": a for a in db.scalars(select(BankAccount)).all()}
+    shown = {r["key"] for g in data["groups"] for r in g["rows"]}
+    # Those not listed by name: the cash of each broker (inside its total) and the capital
+    # typed by hand for a platform that is now valued by its positions.
+    rest = [a for k, a in accounts.items() if k not in shown]
+    by_capital = {p["platform"] for p in investment_values(db) if p["mode"] == "capital"}
     return templates.TemplateResponse(
         "banks.html",
         {
             "request": request, "user": user, "active": "banks",
             "csrf_token": get_csrf_token(request),
-            "accounts": accounts, "total": total, "kinds": KINDS,
-            "n_banks": len(banks),
+            "kinds": KINDS, "bank_mode": settings.bank_sync_enabled,
+            "money_overview": data, "accounts": accounts,
+            "broker_cash": [a for a in rest if a.kind != INVESTMENT_KIND],
+            "superseded": [a for a in rest if a.kind == INVESTMENT_KIND
+                           and a.name not in by_capital],
         },
     )
+
+
+@router.post("/confirm")
+def confirm_balance(
+    request: Request,
+    key: str = Form(...),
+    balance: str = Form(...),
+    csrf_token: str = Form(...),
+    user: User = Depends(require_user),
+    db: Session = Depends(get_session),
+):
+    """The same as /update in the bot: a balance no bank can read."""
+    if validate_csrf(request, csrf_token):
+        amount = read_amount(balance)
+        if amount is None:
+            return RedirectResponse(ERROR, status_code=303)
+        try:
+            confirm(db, key, amount)
+        except ValueError:
+            db.rollback()
+            return RedirectResponse("/banks?error=balance", status_code=303)
+    return RedirectResponse("/banks", status_code=303)
 
 
 @router.post("/add")

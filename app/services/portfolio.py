@@ -243,6 +243,14 @@ def import_statement(db: Session, res) -> dict:
         if k in keys:
             continue
         keys.add(k)
+        if res.file_type == "mi_orders":  # stored earlier with a misread amount (13.13 -> 1313)
+            wrong = db.scalar(select(InvestmentEvent).where(
+                InvestmentEvent.broker == broker, InvestmentEvent.date == ev.date,
+                InvestmentEvent.kind == ev.kind, InvestmentEvent.isin == ev.isin,
+                InvestmentEvent.units == ev.units, InvestmentEvent.amount == ev.amount * 100))
+            if wrong:
+                wrong.amount, wrong.price, wrong.key = ev.amount, ev.price, k
+                continue
         db.add(InvestmentEvent(
             broker=broker, date=ev.date, kind=ev.kind, isin=ev.isin,
             name=ev.name, units=ev.units, price=ev.price,
@@ -698,6 +706,11 @@ def investment_values(db: Session) -> list[dict]:
                 "today": Decimal("0"), "mode": "capital", "positions": [],
             })
     return out
+
+
+def counted_positions(db: Session) -> list[Investment]:
+    """The positions that really add up: the same ones investment_values uses."""
+    return [i for p in investment_values(db) for i in p["positions"]]
 
 
 # --- Returns: dividends, interest, realised gains ---

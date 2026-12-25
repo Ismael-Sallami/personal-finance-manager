@@ -9,7 +9,5 @@ venv/
 exports/
 *.xlsx
 *.pdf
-tailwindcss-bin
 !.env.example
-!app/static/css/app.css
 site/
