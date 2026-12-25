@@ -14,7 +14,7 @@ Set `TASKS_TOKEN` in `.env` (leave it empty to keep `/tasks/*` disabled with HTT
 | Endpoint | Recommended schedule | What it does | Failure status |
 |---|---|---|---|
 | `POST /tasks/prices` | Daily, `03:00` | Refreshes market prices via `yfinance` for positions with `auto_value=True` and updates `current_value` & `profit`. | `200` (per-symbol errors returned in payload) |
-| `POST /tasks/banksync` | Daily, `08:00` | *(Bank mode only)* Syncs connected banks and sends Telegram alerts for unusual charges, subscriptions, 80%/100% budgets, expiring consents, mirror pairs, and advances. | `500` if bank mode is off or any account fails |
+| `POST /tasks/banksync` | Daily, `08:00` | *(Bank mode only)* Syncs connected banks and sends Telegram alerts for unusual charges, subscriptions, 80%/100% budgets, expiring consents, mirror pairs, advances and possible duplicates. On day 1 it also asks you to confirm the balances no bank can read. | `500` if bank mode is off or any account fails |
 | `POST /tasks/snapshot` | Daily, `23:00` | Upserts today's row in `net_worth_snapshots` (investments + banks) to build the evolution chart. | `200` |
 | `POST /tasks/contributions` | 1st of month, `06:00` | Applies `monthly_contribution` to every configured investment position and updates today's net worth snapshot. | `200` |
 | `POST /tasks/reminder` | Days 28–31, `20:00` | Sends the month-end Telegram close (with donut chart in bank mode, or paste reminder in manual mode) **only on the last day of the month**. Pass `?force=1` to send immediately. | `200` |

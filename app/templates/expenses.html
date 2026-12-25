@@ -21,7 +21,7 @@
 <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
   <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-xs text-dim">INCOME</div><div class="text-2xl font-bold text-ok">{{ total_income|money }}</div></div>
   <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-xs text-dim">EXPENSES</div><div class="text-2xl font-bold text-danger">{{ total_expense|money }}</div></div>
-  <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-xs text-dim">BALANCE</div><div class="text-2xl font-bold {{ 'text-ok' if balance>=0 else 'text-danger' }}">{{ balance|money }}</div></div>
+  <div class="glass rounded-2xl p-5 border border-white/10"><div class="text-xs text-dim">SAVED</div><div class="text-2xl font-bold {{ 'text-ok' if balance>=0 else 'text-danger' }}">{{ balance|money }}</div>{% if total_invested > 0 %}<div class="text-xs text-dim mt-1">{{ total_invested|money }} invested</div>{% endif %}</div>
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">

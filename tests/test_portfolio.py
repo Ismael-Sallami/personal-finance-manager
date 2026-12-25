@@ -336,3 +336,158 @@ def test_quote_eur_conversion_and_fund_gap(monkeypatch):
     q_gap = _ORIG_QUOTE("FUNDGAP.F")
     assert q_gap == (Decimal("11.0000"), None)  # gap > 4 days -> no previous close
 
+
+
+# --- Trade Republic cash movements ---
+def _raw(amount, ind="CRDT", name="Trade Republic", day=None, tid="tr1", iban=None, info=None, **kw):
+    r = {"transaction_amount": {"amount": str(amount), "currency": "EUR"},
+         "credit_debit_indicator": ind, "status": "BOOK",
+         "booking_date": (day or date.today()).isoformat(), "transaction_id": tid,
+         "remittance_information": info or [], **kw}
+    side = "debtor" if ind == "CRDT" else "creditor"
+    r[side] = {"name": name}
+    r[f"{side}_account"] = {"iban": iban} if iban else None
+    return r
+
+
+def _bank(bank, uid, iban, role):
+    return BankLink(bank=bank, session_id=uid, uid=uid, identification_hash=uid, iban=iban,
+                    role=role, valid_until=datetime(2030, 1, 1))
+
+
+class _EB:
+    def __init__(self, by_uid):
+        self.by_uid = by_uid
+
+    def transactions(self, uid, d):
+        return self.by_uid.get(uid, [])
+
+    def balances(self, uid):
+        return [{"balance_type": "CLBD", "balance_amount": {"amount": "1000.00"}}]
+
+
+@pytest.fixture
+def owner(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "report_owner", "Ann Smith Jones", raising=False)
+    monkeypatch.setattr(settings, "bank_sync_from", "2020-01-01", raising=False)
+
+
+def test_tr_sync_keeps_internal_moves_and_drops_your_own(db, owner):
+    from datetime import timedelta
+
+    from app.services import bank_sync as bs
+    today = date.today()
+    # TR goes first in the DB: the sync must still read the other bank before the mirror check.
+    db.add_all([_bank("Trade Republic", "tr", "DE00000000000000000001", "investment"),
+                _bank("imagin", "im", "ES1100000000000000000002", "main"),
+                _bank("MyInvestor", "mi", "ES2200000000000000000003", "investment")])
+    db.commit()
+    eb = _EB({
+        "im": [_raw("500", "DBIT", name="External savings", tid="out"),
+               _raw("250", name="External income", day=today - timedelta(days=2), tid="in")],
+        "mi": [_raw("99", name="Ignored", tid="mi_1")],
+        "tr": [_raw("100", name="Someone", tid="iban", iban="ES1100000000000000000002"),
+               _raw("200", "DBIT", name="ANN SMITH", tid="name"),
+               _raw("500", name="SEPA Deposit", tid="mirror_in"),
+               _raw("250", "DBIT", name="SEPA Payout", tid="mirror_out"),
+               _raw("250", "DBIT", name="Far buy", day=today - timedelta(days=7), tid="far"),
+               _raw("423", name="Sell trade", tid="sell"),
+               _raw("150", "DBIT", name="Buy trade", tid="buy")]})
+    for force in (False, True):  # the second sync does not duplicate
+        bs.sync_all(db, today=today, force=force, client=eb)
+        assert {m.name: m.amount for m in portfolio.pending_tr_moves(db)} == {
+            "Far buy": Decimal("-250"), "Sell trade": Decimal("423"), "Buy trade": Decimal("-150")}
+
+
+def test_tr_card_purchases_are_normal_expenses(db, owner):
+    from app.models import Transaction
+    from app.services import bank_sync as bs
+    today = date.today()
+    db.add(_bank("Trade Republic", "tr", "DE00000000000000000001", "investment"))
+    db.add(Transaction(date=today, year=today.year, month=today.month, category="Groceries",
+                       kind="expense", amount=Decimal("20"), origin="manual"))  # known as expense
+    db.commit()
+    card = {"bank_transaction_code": {"family_code": "CCRD", "sub_family_code": "POSD"}}
+    bs.sync_all(db, today=date.today(), client=_EB({"tr": [
+        _raw("14.50", "DBIT", name="CORNER SHOP", tid="unknown", merchant_category_code="5999", **card),
+        _raw("32.10", "DBIT", name="LIDL", tid="described", info=["Kartenzahlung Lidl"]),
+        _raw("45", "DBIT", name="MERCADONA 123", tid="merchant"),
+        _raw("10", name="MERCADONA 123", tid="refund", **card),
+        _raw("12.50", name="Dividend Acme", tid="div"),
+        _raw("150", "DBIT", name="Buy trade", tid="buy")]}))
+    got = {t.external_id.split(":")[1]: (t.kind, t.category, t.amount, t.review)
+           for t in db.scalars(select(Transaction)) if t.external_id}
+    assert got == {
+        "unknown": ("expense", bs.UNCATEGORIZED, Decimal("14.50"), True),
+        "described": ("expense", "Groceries", Decimal("32.10"), False),
+        "merchant": ("expense", "Groceries", Decimal("45.00"), False),
+        "refund": ("expense", "Groceries", Decimal("-10.00"), False)}
+    assert {m.name for m in portfolio.pending_tr_moves(db)} == {"Dividend Acme", "Buy trade"}
+
+
+def _tr_moves(s, *amounts):
+    s.add_all([InvestmentEvent(broker="traderepublic", date=date(2026, 1, 10 + i), kind="tr_move",
+                               amount=Decimal(a), origin="bank", key=f"trmove:{i}")
+               for i, a in enumerate(amounts)])
+    s.commit()
+
+
+def _tap(captured, prefix):  # noqa: F811
+    kb = captured["todo"][-1][1]
+    data = next(b["callback_data"] for row in kb["inline_keyboard"] for b in row
+                if b["text"].startswith(prefix))
+    _run(bot.handle_update({"callback_query": {
+        "id": "cb", "data": data, "message": {"message_id": 1, "chat": {"id": 999}}}}))
+
+
+def _pending():
+    _run(bot.handle_update({"message": {"chat": {"id": 999}, "text": "/pending"}}))
+
+
+def test_tr_money_in_sale_dividend_interest_and_ignore(captured):  # noqa: F811
+    S = sessionmaker(bind=captured["engine"])
+    s = S()
+    portfolio.import_statement(s, _tr_snapshot())  # Acme 9 units (991), Beta 1 unit (391)
+    _tr_moves(s, "300", "600", "12.50", "4.20", "5")
+    _pending()
+    for amount, button in (("300.00", "Sale of Acme"), ("600.00", "Sale of Beta"),
+                           ("12.50", "💵 Dividend"), ("4.20", "🏦 Interest"), ("5.00", "🔄")):
+        assert amount in captured["todo"][-1][0]
+        _tap(captured, button)
+    s = S()
+    assert portfolio.pending_tr_moves(s) == []
+    acme = s.scalar(select(Investment).where(Investment.isin == "US0000000001"))
+    assert acme.quantity == Decimal("6") and acme.invested == Decimal("660.67")  # 991 / 9 * 6
+    assert s.scalar(select(Investment).where(Investment.isin == "US0000000002")) is None
+    r = portfolio.returns(s)
+    assert r["dividends"] == Decimal("14.00") and r["interest"] == Decimal("4.20")
+    assert round(r["realised"], 2) == Decimal("178.67")  # (300 - 330.33) + (600 - 391)
+
+
+def test_tr_money_out_buy_split_and_ignore(captured):  # noqa: F811
+    S = sessionmaker(bind=captured["engine"])
+    s = S()
+    portfolio.import_statement(s, _tr_snapshot())
+    _tr_moves(s, "-100", "-300", "-10")
+    _pending()
+    _tap(captured, "Acme")
+    _tap(captured, "✏️ Split")
+    _run(bot.handle_update({"message": {"chat": {"id": 999}, "text": "Acme 100 Gamma 200"}}))
+    assert "10.00" in captured["todo"][-1][0]
+    _tap(captured, "🔄")
+    s = S()
+    assert portfolio.pending_tr_moves(s) == []
+    acme = s.scalar(select(Investment).where(Investment.isin == "US0000000001"))
+    gamma = s.scalar(select(Investment).where(Investment.asset == "Gamma"))
+    assert acme.quantity == Decimal("11") and gamma.invested == Decimal("200.00")
+
+
+def test_a_sale_without_history_uses_the_cost_of_the_position(db):
+    portfolio.adjust_position(db, "traderepublic", "Acme", Decimal("1000"), Decimal("210"),
+                              isin="US0000000001")
+    _tr_moves(db, "1000")
+    ev = portfolio.pending_tr_moves(db)[0]
+    portfolio.sell_position(db, ev.id, portfolio.positions(db, "traderepublic")[0].id)
+    assert portfolio.positions(db, "traderepublic") == []
+    assert portfolio.returns(db)["realised"] == Decimal("210.00")

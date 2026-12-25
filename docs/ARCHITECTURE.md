@@ -8,7 +8,7 @@ How the app is put together and why. Written for someone who just cloned the rep
 
 ```mermaid
 flowchart LR
-    Web["Web Browser<br/>(HTMX + Tailwind + Chart.js)"] -->|Session + CSRF| App["FastAPI App<br/>(app/routers/)"]
+    Web["Web Browser<br/>(Tailwind + Chart.js)"] -->|Session + CSRF| App["FastAPI App<br/>(app/routers/)"]
     TG["Telegram Bot API<br/>(/tg/webhook)"] -->|X-Telegram-Bot-Api-Secret-Token| App
     Cron["External Cron / APScheduler<br/>(/tasks/*)"] -->|X-Tasks-Token| App
 
@@ -44,6 +44,12 @@ There is no separate REST API layer between the web pages and the database. Rout
 | `enablebanking.py` | Minimal RS256-signed HTTP client for Enable Banking PSD2 AIS. |
 | `insights.py` | Month pace, category deltas, top merchants, subscription detection, unusual charges, budgets. |
 | `bot.py` & `bot_banks.py` | Telegram webhook dispatcher, commands, inline keyboards, confirmations, `/pending` wizard. |
+| `bot_money.py`, `bot_month.py`, `bot_add.py` | The `/money`, `/month` and add-an-entry screens. |
+| `balances.py` | All the money grouped, and the monthly confirmation of balances. |
+| `duplicates.py` | The same entry typed by hand and brought by the bank. |
+| `tr_auto.py` | Classifies Trade Republic cash movements. |
+| `telegram_auth.py` | Verifies the signature of the Mini App. |
+| `amounts.py` | Reads typed amounts (`1,500.50`, `1.500,50`). |
 | `backup.py` | Gzipped JSON database dump and Telegram delivery. |
 
 **`app/models.py`** — SQLAlchemy 2 models (`users`, `categories`, `transactions`, `broker_imports`, `investments`, `bank_accounts`, `net_worth_snapshots`, `bank_links`, `category_rules`, `budgets`). Money columns are `NUMERIC(14,2)` and quantities `NUMERIC(20,8)`. `float` never touches an amount.

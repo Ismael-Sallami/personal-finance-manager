@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import redact
 from app.auth import _NotAuthenticated
 from app.config import APP_ROOT, settings
 from app.routers import (
@@ -18,6 +19,9 @@ from app.routers import (
     reports,
     tasks,
 )
+
+
+redact.install()  # the bot token never reaches the logs
 
 
 @asynccontextmanager
@@ -41,7 +45,7 @@ async def lifespan(app: FastAPI):
             await setup_webhook()
             await setup_commands()  # autocomplete when typing "/"
         except Exception as exc:
-            print(f"[telegram] webhook not registered: {exc}")
+            print(f"[telegram] webhook not registered: {type(exc).__name__}")
     yield
     if scheduler:
         scheduler.shutdown(wait=False)
@@ -67,7 +71,7 @@ app.add_middleware(
     https_only=settings.cookie_secure,
     same_site="lax",
     session_cookie="fm_session",
-    max_age=60 * 60 * 12,  # session expires after 12 hours
+    max_age=60 * 60 * 24 * 30,  # 30 days without a visit; a new password closes them all
 )
 
 
@@ -78,16 +82,18 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-    # CSP: self plus the CDNs actually used (Tailwind is compiled locally;
-    # htmx and Chart.js come from a CDN).
+    # CSP: everything is served from here, nothing from third parties.
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; "
-        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com data:; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; form-action 'self'; "
         "img-src 'self' data:; "
         "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'"
     )
+    if request.url.path == "/app":
+        from app.routers.miniapp import CSP
+        response.headers["Content-Security-Policy"] = CSP
     if settings.cookie_secure:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -116,8 +122,9 @@ app.include_router(bank_sync.router)
 
 # Telegram bot, only when a token is configured.
 if settings.telegram_enabled:
-    from app.routers import telegram
+    from app.routers import miniapp, telegram
     app.include_router(telegram.router)
+    app.include_router(miniapp.router)
 
 
 @app.get("/health")
@@ -147,9 +154,9 @@ def health_db():
     db = SessionLocal()
     try:
         db.execute(text("SELECT 1"))
-    except Exception as exc:
+    except Exception as exc:  # public: not the error text, which has the host and user
         return JSONResponse(
-            {"status": "error", "db": "unreachable", "detail": str(exc)[:200]},
+            {"status": "error", "db": "unreachable", "detail": type(exc).__name__},
             status_code=503,
         )
     finally:

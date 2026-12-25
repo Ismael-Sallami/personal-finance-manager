@@ -81,7 +81,7 @@ def run_task(
         r = daily_sync_notice()
         # 500 if any account failed (or bank mode is off): the cron shows it red.
         ok = r.get("ok", True) is not False and not r.get("errors")
-        body = {"ok": ok, "job": job, **{k: v for k, v in r.items() if k != "alerts"},
+        body = {"ok": ok, "job": job, **{k: v for k, v in r.items() if k not in ("alerts", "expiring")},
                 "alerts": len(r.get("alerts", []))}
         return body if ok else JSONResponse(body, status_code=500)
 

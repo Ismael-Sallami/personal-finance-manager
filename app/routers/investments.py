@@ -10,8 +10,9 @@ from app.auth import require_user
 from app.db import get_session
 from app.models import BrokerImport, Investment, User
 from app.security import get_csrf_token, validate_csrf
-from app.services import contributions
+from app.services import contributions, portfolio
 from app.services.aggregation import latest_investments, snapshot_today
+from app.services.amounts import read_amount
 from app.services.parsers.broker_types import D
 from app.services.parsers.dispatch import BROKERS, parse
 from app.services.pnl import total_profit
@@ -24,12 +25,16 @@ router = APIRouter(prefix="/investments")
 MAX_BYTES = 8 * 1024 * 1024  # 8 MB
 
 
-def _num(raw, default="0") -> Decimal:
-    """Form text to Decimal. Accepts a comma or a dot as decimal separator."""
-    try:
-        return Decimal(str(raw or default).strip().replace(",", "."))
-    except Exception:
-        return Decimal(default)
+ERROR = "/investments?error=amount"
+
+
+def _num(raw, thousands: bool = True) -> Decimal | None:
+    """Number from a form; empty is 0 and None when it is not understood."""
+    return read_amount(raw, thousands) if (raw or "").strip() else Decimal("0")
+
+
+def _bad(*amounts: str, quantity: str = "") -> bool:
+    return _num(quantity, thousands=False) is None or any(_num(x) is None for x in amounts)
 
 
 def _resolve_and_value(inv: Investment) -> None:
@@ -133,14 +138,18 @@ def position_add(
     """
     if not validate_csrf(request, csrf_token) or not asset.strip():
         return RedirectResponse("/investments", status_code=303)
+    if _bad(invested, current_value, monthly_contribution, quantity=quantity):
+        return RedirectResponse(ERROR, status_code=303)
+    broker = broker.strip() or "other"
     invested_amount = _num(invested)
     value_amount = _num(current_value) if current_value.strip() else invested_amount
     inv = Investment(
-        broker=(broker.strip() or "other"), asset=asset.strip(),
+        broker=broker, asset=asset.strip(),
         isin=(isin.strip() or None), yahoo_symbol=(yahoo_symbol.strip() or None),
-        quantity=_num(quantity), invested=invested_amount, withdrawn=Decimal("0"),
+        quantity=_num(quantity, thousands=False), invested=invested_amount, withdrawn=Decimal("0"),
         current_value=value_amount, profit=Decimal("0"),
-        valued_on=date.today(), monthly_contribution=_num(monthly_contribution),
+        # Same date as the rest of the broker: only its latest valuation counts.
+        valued_on=portfolio._broker_date(db, broker), monthly_contribution=_num(monthly_contribution),
     )
     if auto_price.strip() or inv.yahoo_symbol:
         _resolve_and_value(inv)
@@ -168,9 +177,11 @@ def position_contribute(
 ):
     """One-off contribution: adds to the invested cost and, if needed, the value."""
     if validate_csrf(request, csrf_token):
+        if _bad(amount, quantity=units):
+            return RedirectResponse(ERROR, status_code=303)
         inv = db.get(Investment, inv_id)
         if inv:
-            contributions.contribute(db, inv, _num(amount), _num(units))
+            contributions.contribute(db, inv, _num(amount), _num(units, thousands=False))
             db.commit()
             snapshot_today(db)
     return RedirectResponse("/investments", status_code=303)
@@ -195,10 +206,12 @@ def position_edit(
     evolution chart through today's snapshot."""
     if not validate_csrf(request, csrf_token):
         return RedirectResponse("/investments", status_code=303)
+    if _bad(invested, current_value, monthly_contribution, quantity=quantity):
+        return RedirectResponse(ERROR, status_code=303)
     inv = db.get(Investment, inv_id)
     if inv:
         inv.asset = asset.strip() or inv.asset
-        inv.quantity = _num(quantity)
+        inv.quantity = _num(quantity, thousands=False)
         inv.invested = _num(invested)
         inv.current_value = _num(current_value)
         inv.yahoo_symbol = (yahoo_symbol.strip() or None)

@@ -95,3 +95,12 @@ def test_snapshot_today_is_an_upsert(client):
     snaps = db.scalars(select(NetWorthSnapshot)).all()
     assert len(snaps) == 1
     assert snaps[0].total == Decimal("100.00")
+
+
+def test_total_leaves_out_investment_accounts(client):
+    c, db = client
+    db.add(BankAccount(name="imagin", kind="account", balance=Decimal("500")))
+    db.add(BankAccount(name="Trade Republic", kind="investment", balance=Decimal("3000")))
+    db.commit()
+    r = c.get("/banks")
+    assert r.status_code == 200 and "500.00" in r.text and "3,500.00" not in r.text

@@ -6,13 +6,13 @@
   <title>{% block title %}Finance Manager{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/img/icon.svg">
   <link rel="alternate icon" href="/static/img/favicon.ico">
-  <link rel="apple-touch-icon" href="/static/img/icon-512.png">
-  <meta name="theme-color" content="#0d9488">
+  <link rel="apple-touch-icon" href="/static/img/app-icon-180.png">
+  <link rel="manifest" href="/static/manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Finance">
+  <meta name="theme-color" content="#0b0f17">
   <link rel="stylesheet" href="/static/css/app.css">
-  <script defer src="https://unpkg.com/htmx.org@2.0.4"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  {% if user %}<script src="/static/js/chart-4.4.7.js"></script>{% endif %}
 </head>
 <body class="bg-bg text-slate-100 min-h-screen">
 {% if user %}
@@ -34,7 +34,7 @@
     </div>
     <nav class="flex-1 py-2 text-sm overflow-y-auto">
       {% set items = [
-        ('dashboard','/','Dashboard','▦'),
+        ('dashboard','/','Home','▦'),
         ('expenses','/expenses','Expenses / Income','€'),
         ('investments','/investments','Investments','📈'),
         ('banks','/banks','Banks','🏦'),
@@ -61,6 +61,9 @@
       <div class="hidden sm:block text-xs text-dim font-mono">{{ now_str if now_str }}</div>
     </header>
     <div class="p-4 sm:p-8">
+      {% if request.query_params.get('error') == 'amount' %}
+      <div role="alert" class="glass border border-danger/30 rounded-2xl p-4 mb-6 text-sm text-danger">Nothing was saved: I do not understand the amount. Write it as 1500.50 or 1,500.50.</div>
+      {% endif %}
       {% block content %}{% endblock %}
     </div>
   </main>

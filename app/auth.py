@@ -1,4 +1,7 @@
 """Authentication: login, logout and the require_user dependency."""
+import hashlib
+import hmac
+
 from fastapi import Depends, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
@@ -9,6 +12,12 @@ from app.models import User
 from app.security import verify_password
 
 SESSION_USER_KEY = "uid"
+SESSION_PASS_KEY = "pw"
+
+
+def _fingerprint(user: User) -> str:
+    """Ties the session to the password: changing it closes every open session."""
+    return hashlib.sha256(user.password_hash.encode()).hexdigest()[:24]
 
 
 def authenticate(db: Session, email: str, password: str) -> User | None:
@@ -20,6 +29,7 @@ def authenticate(db: Session, email: str, password: str) -> User | None:
 
 def login_user(request: Request, user: User) -> None:
     request.session[SESSION_USER_KEY] = user.id
+    request.session[SESSION_PASS_KEY] = _fingerprint(user)
 
 
 def logout_user(request: Request) -> None:
@@ -32,7 +42,11 @@ def current_user(
     uid = request.session.get(SESSION_USER_KEY)
     if not uid:
         return None
-    return db.get(User, uid)
+    user = db.get(User, uid)
+    if user is None or not hmac.compare_digest(
+            str(request.session.get(SESSION_PASS_KEY, "")), _fingerprint(user)):
+        return None
+    return user
 
 
 def require_user(

@@ -1,4 +1,4 @@
-"""Dashboard: net worth, month KPIs and the charts."""
+"""Home page: total, where the money is, the month and the charts."""
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
@@ -7,6 +7,7 @@ from app.db import get_session
 from app.models import User
 from app.security import get_csrf_token
 from app.services.aggregation import build_dashboard
+from app.services.balances import overview
 from app.templating import templates
 
 router = APIRouter()
@@ -28,6 +29,7 @@ def home(
             "user": user,
             "active": "dashboard",
             "csrf_token": get_csrf_token(request),
+            "money_overview": overview(db),
             **data,
         },
     )

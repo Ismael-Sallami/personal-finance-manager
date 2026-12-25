@@ -232,15 +232,13 @@ def subscriptions_txt() -> str:
 
 # --- Budgets ---
 def budget_txt(arg: str) -> str:
-    from decimal import Decimal, InvalidOperation
     parts = (arg or "").rsplit(" ", 1)
     db = _db()
     try:
         if len(parts) == 2 and parts[0].strip():
             cat = parts[0].strip()
-            try:
-                limit = Decimal(parts[1].replace(",", "."))
-            except InvalidOperation:
+            limit = _parse_amount(parts[1])
+            if limit is None:
                 return "Usage: <code>/budget Eating out 150</code> (0 removes it)"
             b = db.scalar(select(Budget).where(func.lower(Budget.category) == cat.lower()))
             if limit <= 0:
@@ -418,7 +416,7 @@ def _bar(done: int, left: int) -> str:
 def next_pending(previous: str = "", tx_id: int | None = None) -> tuple[str, dict | None]:
     """(text, keyboard) of the next entry to categorise. `previous` is the
     confirmation of the last one: shown on top, in the same card."""
-    from app.services.bot import _expenses_txt, _kb
+    from app.services.bot import _kb
     header = f"{previous}\n\n" if previous else ""
     db = _db()
     try:
@@ -426,8 +424,9 @@ def next_pending(previous: str = "", tx_id: int | None = None) -> tuple[str, dic
         if _SKIPPED:
             q = q.where(Transaction.id.notin_(tuple(_SKIPPED)))
         if not tx_id:
-            from app.services.bot_portfolio import pending_card
-            pair = (pending_card(header) or _advance_card(db, header)
+            from app.services.bot_portfolio import pending_card, tr_move_card
+            pair = (_duplicate_card(db, header)  # before categorising: it has your category
+                    or tr_move_card(header) or pending_card(header) or _advance_card(db, header)
                     or _pair_card(db, header))
             if pair:
                 return pair
@@ -445,8 +444,11 @@ def next_pending(previous: str = "", tx_id: int | None = None) -> tuple[str, dic
                         "/pending to see them again."), None
             today = _today()
             end = (f"🎉 <b>All categorised!</b>"
-                   + (f" ({done} in this round)" if done else "") + "\n\n")
-            return header + end + _expenses_txt(today.year, today.month), None
+                   + (f" ({done} in this round)" if done else "") + "\n")
+            from app.services.aggregation import period_totals
+            spent, _ = period_totals(db, today.year, today.month)
+            return (header + end + f"You have spent {money(spent)} in {MONTHS[today.month]}.",
+                    _kb([[("📊 See the month", f"ms:{today:%Y%m}:s")]]))
         from app.services.bank_sync import is_bizum, pattern_of, suggestion
         cats = _categories(db, tx.kind)
         sug = suggestion(tx.merchant, tx.note, cats)
@@ -570,6 +572,33 @@ def pending_count(db) -> int:
                      .where(Transaction.review.is_(True))) or 0
 
 
+def total_pending(db) -> int:
+    """Everything /pending would ask right now."""
+    from app.services import duplicates, portfolio
+    from app.services.bank_sync import detect_advances, detect_pairs
+    return (pending_count(db) + len(portfolio.pending_tr_moves(db))
+            + len(portfolio.pending_contributions(db)) + len(duplicates.detect(db))
+            + len(detect_pairs(db)) + len(detect_advances(db)))
+
+
+def _duplicate_card(db, header: str = "") -> tuple[str, dict] | None:
+    from app.services import duplicates
+    pairs = duplicates.detect(db)
+    return duplicates.card(db, pairs[0], header, len(pairs)) if pairs else None
+
+
+def answer_duplicate(data: str) -> tuple[str, dict | None]:
+    from app.services import duplicates
+    _, choice, by_hand, bank = data.split(":")
+    db = _db()
+    try:
+        previous = duplicates.resolve(db, int(by_hand), int(bank), choice == "y")
+    finally:
+        db.close()
+    _SESSION["done"] += 1
+    return next_pending(previous=previous)
+
+
 # --- Daily job ---
 def run_sync(db, force: bool = False, only: list[str] | None = None) -> dict:
     """Sync and build the alerts. Sends nothing (the caller does)."""
@@ -589,27 +618,46 @@ def run_sync(db, force: bool = False, only: list[str] | None = None) -> dict:
     alerts.extend(insights.budget_alerts(db, today))
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    expiring: list[int] = []
     for link in db.scalars(select(BankLink)).all():
         if (not link.expiry_notified
                 and link.valid_until - now <= timedelta(days=EXPIRY_WARNING_DAYS)):
             key = next((k for k, v in BANKS.items() if v == link.bank), link.bank.lower())
             alerts.append(f"🔑 The consent for <b>{link.bank}</b> expires on "
                           f"{link.valid_until:%d/%m}. Renew it with <code>/connect {key}</code>")
-            link.expiry_notified = True
-    db.commit()
+            expiring.append(link.id)
     if today.day == 1:  # once a month, not daily
         alerts.extend(investment_notices(db))
+    from app.services import duplicates, portfolio, tr_auto
+    done = tr_auto.classify(db)
+    if done:
+        alerts.append("📈 <b>Trade Republic</b>, recorded on its own:\n"
+                      + "\n".join(f"• {html.escape(t)}" for t in done))
+    moves = len(portfolio.pending_tr_moves(db))
+    if moves:
+        alerts.append(f"💰 {moves} Trade Republic movement(s) to confirm: /pending")
     from app.services.bank_sync import detect_advances, detect_pairs
     if detect_advances(db):
         alerts.append("🔁 A charge arrived that your friends already paid you by Bizum. "
                       "Confirm it in /pending")
+    same = len(duplicates.detect(db))
+    if same:
+        alerts.append(f"👯 {same} bank entry(ies) look like something you already typed by hand. "
+                      "Tell me if they are the same in /pending")
     pairs = len(detect_pairs(db))
     if pairs:
         alerts.append(f"🔁 {pairs} possible transfer(s) between your accounts (salary moved to "
                       "another bank?). Confirm in /pending")
     return {"new": len(res.new), "transfers": res.transfers, "accounts": res.accounts,
             "errors": res.errors, "alerts": alerts, "pending": pending_count(db),
-            "skipped": res.skipped}
+            "skipped": res.skipped, "expiring": expiring}
+
+
+def mark_expiry_notified(db, link_ids: list[int]) -> None:
+    """Only after the notice was really delivered."""
+    for link in db.scalars(select(BankLink).where(BankLink.id.in_(link_ids))).all():
+        link.expiry_notified = True
+    db.commit()
 
 
 def sync_text(r: dict, force: bool = False) -> str | None:
@@ -631,7 +679,12 @@ def sync_text(r: dict, force: bool = False) -> str | None:
 
 # --- Month-end summary ---
 def month_end_summary(db, today: date) -> tuple[str, bytes | None]:
-    from app.services.aggregation import build_dashboard, period_totals
+    from app.services.aggregation import (
+        build_dashboard,
+        invested_in_period,
+        investment_note,
+        period_totals,
+    )
     from app.services.reports.charts import donut
     expense, income = period_totals(db, today.year, today.month)
     r = insights.pace(db, today)
@@ -642,7 +695,8 @@ def month_end_summary(db, today: date) -> tuple[str, bytes | None]:
     saved = income - expense
     lines = [f"📅 <b>{MONTHS[today.month]} close</b>",
              f"Income: {money(income)}", f"Expenses: {money(expense)}",
-             f"{'🟢' if saved >= 0 else '🔴'} Saved: <b>{money(saved)}</b>"]
+             f"{'🟢' if saved >= 0 else '🔴'} Saved: <b>{money(saved)}</b>"
+             + investment_note(saved, invested_in_period(db, today.year, today.month))]
     if r.average:
         diff = r.spent - r.average
         lines.append(f"Consumption {money(r.spent)} vs your average {money(r.average)} ({money(diff)})")
@@ -791,6 +845,15 @@ def _headroom_notice(e) -> str:
             "Choose an income (💸 Bizum received, ➕ Other income) or the refund of another expense.")
 
 
+def resolve_atms_bot() -> None:
+    from app.services.bank_sync import resolve_atms
+    db = _db()
+    try:
+        resolve_atms(db)
+    finally:
+        db.close()
+
+
 def reopen_negatives_bot() -> int:
     """When /pending opens: send back to pending whatever leaves expenses negative."""
     from app.services.bank_sync import reopen_negatives
@@ -862,6 +925,7 @@ def _move_token(value: tuple) -> str:
 def move_list(text_filter: str = "", page: int = 0, previous: str = "") -> tuple[str, dict | None]:
     """Latest classified entries (optionally filtered) as buttons."""
     from app.services.bot import _kb
+    from app.services.duplicates import is_by_hand
     db = _db()
     try:
         q = select(Transaction).where(Transaction.review.is_(False),
@@ -875,7 +939,8 @@ def move_list(text_filter: str = "", page: int = 0, previous: str = "") -> tuple
                          .offset(page * _PER_PAGE).limit(_PER_PAGE + 1)).all()
         has_more = len(txs) > _PER_PAGE
         txs = txs[:_PER_PAGE]
-        info = [(t.id, t.date, t.merchant or t.note or t.category, t.amount, t.kind,
+        info = [(t.id, t.date, t.merchant or ("By hand" if is_by_hand(t.note) else t.note)
+                 or t.category, t.amount, t.kind,
                  t.category) for t in txs]
     finally:
         db.close()
@@ -886,7 +951,7 @@ def move_list(text_filter: str = "", page: int = 0, previous: str = "") -> tuple
     rows = []
     for n, (_, day, name, amount, kind, cat) in enumerate(info):
         sign = "+" if kind == "income" else ("⇄" if kind == "transfer" else "−")
-        label = f"{day:%d/%m} {name[:18]} {sign}{abs(amount):.2f} → {_icon(cat)}{cat[:12]}"
+        label = f"{day:%d/%m} {name[:18]} {sign}{money(abs(amount))} → {_icon(cat)}{cat[:12]}"
         rows.append([(label, f"mv:{token}:{n}")])
     nav = []
     if page:
@@ -1037,7 +1102,9 @@ def breakdown_menu(year: int, month: int | None) -> tuple[str, dict | None]:
 
 def breakdown_txt(year: int, month: int | None, category: str | None = None) -> list[str]:
     """Entries one by one (date, merchant, amount), in chunks for Telegram."""
+    from app.services.aggregation import INVESTMENT_CATEGORIES
     from app.services.bank_sync import norm
+    from app.services.duplicates import is_by_hand
     db = _db()
     try:
         q = select(Transaction).where(*_period_cond(year, month))
@@ -1045,7 +1112,8 @@ def breakdown_txt(year: int, month: int | None, category: str | None = None) -> 
         if category:
             c = norm(category)
             txs = [t for t in txs if c in norm(t.category) or c in norm(t.merchant)]
-        data = [(t.date, t.merchant or t.note or t.category, t.amount, t.kind, t.category,
+        data = [(t.date, t.merchant or ("By hand" if is_by_hand(t.note) else t.note)
+                 or t.category, t.amount, t.kind, t.category,
                  t.account, t.origin) for t in txs]
     finally:
         db.close()
@@ -1053,16 +1121,20 @@ def breakdown_txt(year: int, month: int | None, category: str | None = None) -> 
     title = f"📋 <b>{html.escape(category) if category else 'Everything'} · {period}</b>"
     if not data:
         return [title + "\nNo entries."]
-    spent = sum(a for _, _, a, k, *_ in data if k == "expense")
+    invested = sum(a for _, _, a, k, cat, *_ in data
+                   if k == "expense" and cat.lower() in INVESTMENT_CATEGORIES)
+    spent = sum(a for _, _, a, k, *_ in data if k == "expense") - invested
     earned = sum(a for _, _, a, k, *_ in data if k == "income")
     lines = []
     for day, name, amount, kind, cat, account, origin in data:
         sign = "+" if kind == "income" else ("↩" if amount < 0 else "−")
-        where = f" · {html.escape(account)}" if account else (" · manual" if origin == "manual" else "")
+        where = f" · {html.escape(account)}" if account else (
+            " · by hand" if origin == "manual" and name != "By hand" else "")
         icon = "" if category else f"{_icon(cat)} "
         lines.append(f"<code>{day:%d/%m}</code> {icon}{html.escape(name[:30])}  "
                      f"<b>{sign}{money(abs(amount))}</b>{where}")
     foot = (f"\n<b>{len(data)} entries</b> · expenses {money(spent)}"
+            + (f" · invested {money(invested)}" if invested else "")
             + (f" · income {money(earned)}" if earned else ""))
     chunks, current = [], title
     for ln in lines:
@@ -1254,9 +1326,13 @@ def investment_notices(db) -> list[str]:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     connected = {norm(b) for b in db.scalars(select(BankLink.bank)).all()}
     caps = {norm(c.name): c for c in invested_capital(db)}
+    from app.services.portfolio import investment_values
+    valued = {norm(p["platform"]) for p in investment_values(db) if p["mode"] == "market"}
     notices = []
     for p in sorted(platforms()):
         name = PLATFORM_NAMES.get(p, p.title())
+        if norm(name) in valued:
+            continue  # its total is confirmed with /update
         cap = caps.get(norm(name))
         is_connected = any(p in c for c in connected)
         if not is_connected and settings.bank_sync_enabled and not _is_beta(name):
@@ -1276,20 +1352,8 @@ def investment_notices(db) -> list[str]:
 
 
 def _parse_amount(raw: str):
-    """"1.500,50", "1,500.50" and "1500.50" all work: the last separator is the
-    decimal one; a lone comma is decimal unless it groups thousands (1,500)."""
-    import re
-    from decimal import Decimal, InvalidOperation
-    t = raw.strip().replace("€", "").replace(" ", "")
-    if "," in t and "." in t:
-        dec = "," if t.rfind(",") > t.rfind(".") else "."
-        t = t.replace("." if dec == "," else ",", "").replace(dec, ".")
-    elif "," in t:
-        t = t.replace(",", "") if re.fullmatch(r"\d{1,3}(,\d{3})+", t) else t.replace(",", ".")
-    try:
-        return Decimal(t)
-    except InvalidOperation:
-        return None
+    from app.services.amounts import read_amount
+    return read_amount(raw)
 
 
 def invested_txt(arg: str) -> str:
@@ -1339,13 +1403,16 @@ def balance_txt(arg: str) -> tuple[str, dict | None]:
     """/balance -> every account by kind. /balance <name> <amount> -> set the
     balance (if the account is new, it asks which kind it is)."""
     from app.models import BankAccount
+    from app.services.aggregation import INVESTMENT_KIND
     from app.services.bot import _kb
     parts = (arg or "").rsplit(" ", 1)
     if len(parts) == 2 and parts[0].strip() and _parse_amount(parts[1]) is not None:
         name, amount = parts[0].strip(), _parse_amount(parts[1])
         db = _db()
         try:
-            acc = db.scalar(select(BankAccount).where(func.lower(BankAccount.name) == name.lower()))
+            acc = db.scalar(select(BankAccount).where(
+                func.lower(BankAccount.name) == name.lower(),
+                BankAccount.kind != INVESTMENT_KIND))
             if acc is None:
                 _NEW_ACCOUNT["x"] = (name, amount)
                 rows = [[(t, f"st:{k}")] for k, t in ACCOUNT_KINDS.items()]
@@ -1377,8 +1444,13 @@ def create_account_kind(kind: str) -> str:
     name, amount = pending
     db = _db()
     try:
-        db.add(BankAccount(name=name, kind=kind, balance=amount,
-                           updated_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        acc = db.scalar(select(BankAccount).where(
+            func.lower(BankAccount.name) == name.lower(), BankAccount.kind == kind))
+        if acc:
+            acc.balance, acc.updated_at = amount, now
+        else:
+            db.add(BankAccount(name=name, kind=kind, balance=amount, updated_at=now))
         db.commit()
         from app.services.aggregation import snapshot_today
         snapshot_today(db)

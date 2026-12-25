@@ -12,6 +12,7 @@ from decimal import Decimal
 from app.format import money
 
 _PEND: "OrderedDict[str, tuple[int, list[int]]]" = OrderedDict()   # token -> (event_id, [position_ids])
+_TR_MOVES: "OrderedDict[str, tuple[int, list[int]]]" = OrderedDict()  # token -> (tr_move id, [position_ids])
 _WAITING_SPLIT: dict[str, int] = {}                               # "ev" -> pending event id
 
 
@@ -133,7 +134,7 @@ def returns_txt() -> str:
                 for e in db.scalars(
                     select(InvestmentEvent).where(
                         InvestmentEvent.broker == broker,
-                        InvestmentEvent.kind != "pending",
+                        InvestmentEvent.kind.notin_(portfolio.NOT_HISTORY),
                     ).order_by(InvestmentEvent.date, InvestmentEvent.id)
                 ).all()
             ]
@@ -279,6 +280,85 @@ def adjust_txt(arg: str) -> str:
         db.close()
 
 
+# --- Trade Republic cash movements (waiting for an answer) ---
+def tr_move_card(header: str = "") -> tuple[str, dict] | None:
+    from app.services import portfolio
+    from app.services.bot import _kb
+    db = _db()
+    try:
+        moves = portfolio.pending_tr_moves(db)
+        if not moves:
+            return None
+        ev = moves[0]
+        ps = sorted(portfolio.positions(db, ev.broker), key=lambda i: i.asset)
+        token = secrets.token_urlsafe(6)
+        _TR_MOVES[token] = (ev.id, [p.id for p in ps])
+        while len(_TR_MOVES) > 30:
+            _TR_MOVES.popitem(last=False)
+        detail = f"\n<i>{html.escape(ev.name)}</i>" if ev.name else ""
+        incoming = Decimal(ev.amount) > 0
+        if incoming:
+            text = (header + f"💰 {money(ev.amount)} came into Trade Republic. What is it?\n"
+                    f"📅 {ev.date:%d/%m}{detail}")
+        else:
+            text = (header + f"🛒 {money(abs(ev.amount))} left your Trade Republic cash. "
+                    f"What did you buy?\n📅 {ev.date:%d/%m}{detail}\n"
+                    "I work out the units at today's price.")
+        buttons = [(("Sale of " if incoming else "") + html.unescape(p.asset[:20]),
+                    f"tr:{token}:{'s' if incoming else 'b'}:{i}") for i, p in enumerate(ps)]
+        rows = [buttons[j:j + 2] for j in range(0, len(buttons), 2)]
+        if incoming:
+            rows.append([("💵 Dividend", f"tr:{token}:div"), ("🏦 Interest", f"tr:{token}:int")])
+        else:
+            rows.append([("✏️ Split or add another", f"tr:{token}:r")])
+        rows.append([("🔄 Something else (ignore)", f"tr:{token}:ign")])
+    finally:
+        db.close()
+    return text, _kb(rows)
+
+
+def answer_tr_move(data: str) -> tuple[str, dict | None, bool]:
+    """-> (text, keyboard, continue_to_next)"""
+    from app.models import Investment
+    from app.services import portfolio
+    _, token, action = (data.split(":", 2) + ["", ""])[:3]
+    saved = _TR_MOVES.pop(token, None)
+    if not saved:
+        return "⚠ Expired. Run /pending again.", None, False
+    ev_id, ids = saved
+    if action == "r":
+        _WAITING_SPLIT["ev"] = ev_id
+        return SPLIT_HELP, None, False
+    db = _db()
+    try:
+        if action == "ign":
+            portfolio.classify_tr_move(db, ev_id, "ignored")
+            return "🔄 Ignored (your portfolio does not change).", None, True
+        if action in ("div", "int"):
+            kind = "dividend" if action == "div" else "interest"
+            amount = portfolio.classify_tr_move(db, ev_id, kind)
+            icon = "💵 Dividend" if action == "div" else "🏦 Interest"
+            return f"{icon} of {money(amount)} saved in /returns.", None, True
+        side, _, idx = action.partition(":")
+        inv_id = ids[int(idx)]
+        if side == "s":
+            return f"✅ {html.escape(portfolio.sell_position(db, ev_id, inv_id))}", None, True
+        inv = db.get(Investment, inv_id)
+        if inv is None:
+            raise ValueError("That asset is no longer in your portfolio; run /pending again")
+        done = portfolio.assign_pending(db, ev_id, [(inv.isin or inv.asset, None)])
+        return "✅ " + "\n".join(html.escape(h) for h in done), None, True
+    except (ValueError, IndexError) as e:
+        db.rollback()
+        return f"⚠ {html.escape(str(e))}", None, False
+    finally:
+        db.close()
+
+
+SPLIT_HELP = ("✏️ Type what and how much, e.g.:\n<code>Acme 200 BetaCorp 100</code>\n"
+              "For a new stock, type its name (e.g. <code>Gamma 150</code>).")
+
+
 # --- Pending contribution assignment (Trade Republic) ---
 def pending_card(header: str = "") -> tuple[str, dict] | None:
     from app.services import portfolio
@@ -320,12 +400,7 @@ def answer_pending(data: str) -> tuple[str, dict | None, bool]:
         return "💤 Leaving it pending; I will ask you again later.", None, False
     if choice == "r":
         _WAITING_SPLIT["ev"] = ev_id
-        return (
-            "✏️ Type what and how much, e.g.:\n<code>Acme 200 BetaCorp 100</code>\n"
-            "For a new stock, type its name (e.g. <code>Gamma 150</code>).",
-            None,
-            False,
-        )
+        return SPLIT_HELP, None, False
     db = _db()
     try:
         from app.models import Investment
@@ -334,6 +409,7 @@ def answer_pending(data: str) -> tuple[str, dict | None, bool]:
             raise ValueError("That asset is no longer in your portfolio; run /pending again")
         done = portfolio.assign_pending(db, ev_id, [(inv.isin or inv.asset, None)])
     except (ValueError, IndexError) as e:
+        db.rollback()
         return f"⚠ {html.escape(str(e))}", None, False
     finally:
         db.close()
@@ -359,6 +435,7 @@ def split_typed(text: str) -> str:
     try:
         done = portfolio.assign_pending(db, ev_id, parts)
     except ValueError as e:
+        db.rollback()
         _WAITING_SPLIT["ev"] = ev_id
         return f"⚠ {html.escape(str(e))}. Try again."
     finally:

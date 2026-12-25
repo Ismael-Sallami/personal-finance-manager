@@ -358,3 +358,105 @@ def test_payroll_and_grants_are_classified_on_their_own():
     assert bs.categorize("ACME LTD PAYROLL MAY", {}) == "Salary"
     assert bs.categorize("UNIVERSITY GRANT 2026", {}) == "Grants"
     assert bs.categorize("ABONO NOMINA NUMERO 1638", {}) == "Salary"
+
+
+def _sync(db, *raws, day=date(2026, 11, 14)):
+    return bs.sync_all(db, today=day, client=FakeEB(list(raws)))
+
+
+def test_two_refunds_in_one_batch_never_leave_a_category_negative(db, link):
+    from sqlalchemy.orm import sessionmaker
+    s = sessionmaker(bind=db.get_bind(), autoflush=False)()
+    s.add(Transaction(date=date(2026, 11, 1), year=2026, month=11, category="Groceries",
+                      kind="expense", amount=Decimal("50"), merchant="MERCADONA", origin="bank",
+                      account="imagin"))
+    s.commit()
+    _sync(s, raw("30", ind="CRDT", name="MERCADONA", day="2026-11-05", tid="ref1"),
+          raw("30", ind="CRDT", name="MERCADONA", day="2026-11-06", tid="ref2"))
+    t = {x.external_id: x for x in s.scalars(select(Transaction)) if x.external_id}
+    assert (t["imagin:ref1"].kind, t["imagin:ref1"].amount) == ("expense", Decimal("-30.00"))
+    assert (t["imagin:ref2"].kind, t["imagin:ref2"].review) == ("income", True)
+    assert bs.month_expense(s, "Groceries", 2026, 11) == Decimal("20.00")
+    s.close()
+
+
+def test_pairs_ignore_classified_entries_and_investing(db):
+    today = date.today()
+
+    def add(kind, cat, amount, account, review):
+        t = Transaction(date=today, year=today.year, month=today.month, category=cat, kind=kind,
+                        amount=Decimal(amount), origin="bank", merchant="TRANSFER",
+                        account=account, review=review)
+        db.add(t)
+        return t
+    add("expense", "Groceries", "20", "imagin", False)
+    add("income", "Bizum received", "20", "Revolut", False)
+    add("expense", "Investment", "500", "imagin", False)
+    add("income", bs.UNCATEGORIZED, "500", "Revolut", True)
+    a = add("expense", bs.UNCATEGORIZED, "350", "imagin", True)
+    b = add("income", bs.UNCATEGORIZED, "350", "Revolut", True)
+    db.commit()
+    assert bs.detect_pairs(db) == [(a.id, b.id)]
+
+
+@pytest.mark.parametrize("error,expected,missing", [
+    ('400: {"message":"Error interacting with ASPSP"}', "temporary", "ASPSP"),
+    ('400: {"error":"ASPSP_ACCOUNT_NOT_ACCESSIBLE"}', "/connect", "temporary")])
+def test_bank_errors_say_what_to_do(db, link, error, expected, missing):
+    class Down(FakeEB):
+        def transactions(self, uid, date_from):
+            raise RuntimeError("GET /accounts/x/transactions -> " + error)
+    r = bs.sync_all(db, today=date(2026, 11, 10), client=Down([]))
+    assert expected in r.errors[0] and missing not in r.errors[0]
+
+
+def test_a_relative_with_your_surnames_is_not_you(db, link, monkeypatch):
+    from app.services.bot_banks import _is_unknown_destination
+    monkeypatch.setattr(settings, "report_owner", "Ann Smith Jones", raising=False)
+    _sync(db, raw("3", name="PETER SMITH JONES", iban="ES1221000000000000001111", tid="biz",
+                  info=["Bizum payment to: Peter S.J."]),
+          raw("20", name="PETER SMITH JONES", tid="no_iban", info=["To Peter Smith Jones"]),
+          raw("30", name="ANN SMITH", iban="ES1221000000000000002222", tid="me", info=["To Ann"]))
+    t = {x.external_id: x for x in db.scalars(select(Transaction))}
+    for k in ("imagin:biz", "imagin:no_iban"):
+        assert (t[k].kind, t[k].category, t[k].review) == ("expense", bs.UNCATEGORIZED, True)
+        assert not _is_unknown_destination(t[k])
+    assert _is_unknown_destination(t["imagin:me"])  # yours is still asked
+
+
+def test_a_bizum_is_never_your_own_account(db, link, monkeypatch):
+    monkeypatch.setattr(settings, "report_owner", "Ann Smith Jones", raising=False)
+    _sync(db, raw("5", name="Bizum de Ann Smith Jones", tid="b1", info=["dinner"]),
+          raw("6", name="Peter", tid="b2", info=["Bizum course MyInvestor"]),
+          raw("7", name="Peter", tid="b3", info=["Bizum ticket Revolut"]))
+    for t in db.scalars(select(Transaction)):
+        assert (t.kind, t.category, t.review) == ("expense", bs.UNCATEGORIZED, True)
+
+
+def _savings(db, name="Revolut Savings", balance="1000", confirmed=datetime(2026, 11, 10, 9)):
+    acc = BankAccount(name=name, kind="savings", balance=Decimal(balance), updated_at=confirmed)
+    db.add(acc)
+    db.commit()
+    return acc
+
+
+def test_savings_follow_the_transfers(db, link):
+    link.bank = "Revolut"
+    acc = _savings(db)
+    raws = [raw("300", name="To Cuenta\xa0Remunerada", tid="a", day="2026-11-12"),
+            raw("50", ind="CRDT", name="From Cuenta\xa0Remunerada", tid="b", day="2026-11-13"),
+            raw("70", name="To Cuenta\xa0Remunerada", tid="c", day="2026-11-10")]  # already in
+    _sync(db, *raws)
+    _sync(db, *raws, day=date(2026, 11, 15))  # repeating does not add twice
+    assert acc.balance == Decimal("1250")
+    assert acc.updated_at == datetime(2026, 11, 10, 9)  # still your confirmation
+    _sync(db, raw("5000", ind="CRDT", name="From Cuenta Remunerada", tid="d", day="2026-11-15"),
+          day=date(2026, 11, 16))
+    assert acc.balance == Decimal("0")  # never negative
+
+
+def test_savings_are_not_guessed_with_two_accounts_of_the_bank(db, link):
+    link.bank = "Revolut"
+    a, b = _savings(db), _savings(db, name="Revolut Trips")
+    _sync(db, raw("30", name="To Cuenta Remunerada", tid="c", day="2026-11-13"))
+    assert (a.balance, b.balance) == (Decimal("1000"), Decimal("1000"))

@@ -49,7 +49,8 @@ PSD2 bank feeds only expose cash movements and cash balances, not the market val
 
 - Transfers sent from spending accounts to an investment platform are classified as an **Investment** expense and added to that platform's `BankAccount` of kind `"investment"`.
 - Money returned from the platform subtracts from its invested capital (floored at `0`).
-- Internal buys/sells inside the investment platform are ignored.
+- Internal buys/sells inside the platform are ignored, except Trade Republic's: they are classified on their own when clear and asked in `/pending` otherwise.
+- Investing is never counted as spending: it is left out of expenses and shown next to the savings.
 - Use `/invested [platform amount]` to view or set your baseline invested capital before connecting the bank (accepts both `1.500,50` and `1500.50`), and `/balance [name amount]` to manage non-synced accounts (`account`, `savings`, `investment`, `cash`).
 
 !!! note "Precedence in Net Worth"

@@ -69,8 +69,9 @@ login_limiter = LoginRateLimiter()
 
 
 def client_ip(request: Request) -> str:
-    # Behind a proxy the socket address is the proxy, so trust X-Forwarded-For.
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    # Behind a proxy the socket address is the proxy. The last hop of X-Forwarded-For is
+    # the one your proxy added; the earlier ones are whatever the client sent.
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    if hops:
+        return hops[-1]
     return request.client.host if request.client else "unknown"

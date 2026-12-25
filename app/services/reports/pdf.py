@@ -426,11 +426,13 @@ def _build(elems, label: str) -> bytes:
     return buf.getvalue()
 
 
-def _investment_note(invested):
+def _investment_note(invested, saved=None):
     if invested and float(invested) > 0:
-        return [Spacer(1, 0.25 * cm), Paragraph(
-            f"Of the expenses, {_eur(invested)} was investing "
-            "(it already counts in your net worth, it is not consumption).", _S["muted"])]
+        text = (f"You also invested {_eur(invested)}: it is not an expense, "
+                "it is in your net worth.")
+        if saved is not None and saved >= float(invested):
+            text += f" Of the savings, {_eur(saved - float(invested))} stayed in your accounts."
+        return [Spacer(1, 0.25 * cm), Paragraph(text, _S["muted"])]
     return []
 
 
@@ -446,7 +448,7 @@ def monthly_pdf(owner: str, year: int, month: int, expense: float,
     title = f"{MONTHS[month]} {year} report"
     e = _header(title, owner)
     e.append(_flow_kpis(income, expense, x.get("prev")))
-    e += _investment_note(invested)
+    e += _investment_note(invested, income - expense)
     e += _highlights(highlight_lines(expense, income, expenses_cat, x.get("prev_cats"),
                                      x.get("consumption"), x.get("avg3")))
     e += _expense_categories(expenses_cat)
@@ -487,7 +489,7 @@ def yearly_pdf(owner: str, year: int, months_income: list[float],
     tot_i, tot_e = sum(months_income), sum(months_expenses)
     e = _header(title, owner)
     e.append(_flow_kpis(tot_i, tot_e))
-    e += _investment_note(invested)
+    e += _investment_note(invested, tot_i - tot_e)
     e.append(_h2("Income vs expenses per month"))
     if tot_i or tot_e:
         e.append(_img(charts.bars_income_expenses(
@@ -503,7 +505,7 @@ def period_pdf(owner: str, label: str, expense: float, income: float,
     title = f"{label} report"
     e = _header(title, owner)
     e.append(_flow_kpis(income, expense))
-    e += _investment_note(invested)
+    e += _investment_note(invested, income - expense)
     e += _expense_categories(expenses_cat)
     return _build(e, title)
 

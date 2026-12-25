@@ -89,3 +89,15 @@ def test_budget_alerts_once_per_threshold(db):
     tx(db, date(2026, 11, 3), 20)
     assert "🔴" in ins.budget_alerts(db, today)[0]          # 100 %
     assert ins.budget_alerts(db, today) == []
+
+
+def test_subscriptions_leave_out_investing_transfers_and_refunds(db):
+    rows = ((3, 200, "Investment", "BROKER"), (4, 100, "Transfer", "OTHER BANK"),
+            (5, -15, "Shopping", "AMAZON"))
+    for month in (8, 9, 10, 11):
+        for day, amount, cat, merchant in rows:
+            tx(db, date(2026, month, day), amount, cat=cat, merchant=merchant)
+    last = [tx(db, date(2026, 12, day), amount, cat=cat, merchant=merchant)
+            for day, amount, cat, merchant in rows]
+    assert ins.subscriptions(db, date(2026, 12, 10)) == []
+    assert [ins.subscription_alert(db, t) for t in last] == [None] * 3
