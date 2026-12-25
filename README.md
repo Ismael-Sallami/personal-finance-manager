@@ -51,7 +51,7 @@ off" while it is not configured.
 
 ## Demo
 
-Bank mode in the Telegram bot.
+The Telegram bot in bank mode, and the website.
 
 **`/pace`: where the month is heading**
 
@@ -65,7 +65,7 @@ Bank mode in the Telegram bot.
 
 ![Month close](docs/media/bot-month-close.gif)
 
-The website on a phone (made-up data)
+**The website on a phone (made-up data)**
 
 ![Home, investments, entries and accounts](docs/media/website.png)
 
