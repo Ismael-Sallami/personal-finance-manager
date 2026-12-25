@@ -7,11 +7,29 @@
 Self-hosted web app to track expenses, income, investments and net worth, with a
 Telegram bot to log entries and pull reports from your phone.
 
+**📖 Documentation: [ismael-sallami.github.io/personal-finance-manager](https://ismael-sallami.github.io/personal-finance-manager/)**
+
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.137-009688)
 ![Tests](https://github.com/Ismael-Sallami/personal-finance-manager/actions/workflows/ci.yml/badge.svg)
 [![Documentation](https://img.shields.io/badge/docs-MkDocs%20Material-0d9488)](https://ismael-sallami.github.io/personal-finance-manager/)
 ![License](https://img.shields.io/badge/license-MIT-green)
+
+---
+
+## Documentation
+
+The full guide is at [ismael-sallami.github.io/personal-finance-manager](https://ismael-sallami.github.io/personal-finance-manager/):
+[Getting started](https://ismael-sallami.github.io/personal-finance-manager/getting-started/) ·
+[Configuration](https://ismael-sallami.github.io/personal-finance-manager/configuration/) ·
+[Manual mode](https://ismael-sallami.github.io/personal-finance-manager/manual-mode/) ·
+[Bank mode](https://ismael-sallami.github.io/personal-finance-manager/BANK_SYNC/) ·
+[Telegram bot](https://ismael-sallami.github.io/personal-finance-manager/telegram-bot/) ·
+[Investments](https://ismael-sallami.github.io/personal-finance-manager/investments/) ·
+[Reports](https://ismael-sallami.github.io/personal-finance-manager/reports/) ·
+[Scheduled tasks](https://ismael-sallami.github.io/personal-finance-manager/scheduled-tasks/) ·
+[Deployment](https://ismael-sallami.github.io/personal-finance-manager/DEPLOYMENT/) ·
+[FAQ](https://ismael-sallami.github.io/personal-finance-manager/faq/).
 
 ---
 
