@@ -78,6 +78,7 @@ COMMANDS = [
     ("month", "How the month is going: income, expenses, savings"),
     ("pending", "Categorise new movements"),
     ("settings", "Banks, budgets, categories and reports"),
+    ("web", "Your website with charts, and its phone icon"),
 ]
 
 
@@ -494,6 +495,11 @@ async def _handle_callback(cb: dict) -> None:
             await send_message(chat_id, text_, reply_markup=kb)
         else:
             await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
+        return
+    if data.startswith("wl:"):  # website code and closing sessions
+        from app.services import web_access
+        text_, kb = web_access.answer(data, chat_id, message_id)
+        await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
         return
     if data.startswith("dp:"):  # typed by hand and brought by the bank
         from app.services import bot_banks as bb

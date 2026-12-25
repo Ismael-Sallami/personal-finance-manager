@@ -12,11 +12,27 @@
       {% if error %}
       <div class="mb-4 text-sm text-danger bg-danger/10 border border-danger/30 rounded-lg px-3 py-2">{{ error }}</div>
       {% endif %}
+      {% if with_code %}
+      <form method="post" action="/login/code" class="space-y-4">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div>
+          <label for="code" class="block text-xs text-dim mb-1">Code from the bot</label>
+          <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required autofocus
+                 class="w-full bg-panel2 border border-white/10 rounded-lg px-3 py-2.5 text-sm focus:border-accent focus:outline-none">
+          <p class="text-xs text-dim mt-2">In Telegram: type /web and tap “Sign-in code”.</p>
+        </div>
+        <button class="w-full bg-accent text-bg font-semibold rounded-lg py-2.5 hover:brightness-110 transition">
+          Sign in →
+        </button>
+      </form>
+      {% endif %}
+      {% if with_password %}
+      {% if with_code %}<details class="mt-6"><summary class="text-xs text-dim mb-3">Sign in with the password</summary>{% endif %}
       <form method="post" action="/login" class="space-y-4">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div>
           <label class="block text-xs text-dim mb-1">Email</label>
-          <input name="email" type="email" autocomplete="username" required autofocus
+          <input name="email" type="email" autocomplete="username" required
                  class="w-full bg-panel2 border border-white/10 rounded-lg px-3 py-2.5 text-sm focus:border-accent focus:outline-none">
         </div>
         <div>
@@ -28,6 +44,8 @@
           Sign in →
         </button>
       </form>
+      {% if with_code %}</details>{% endif %}
+      {% endif %}
     </div>
     <p class="text-center text-[11px] text-dim mt-6 font-mono">encrypted connection · 30-day session</p>
   </div>

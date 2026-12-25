@@ -12,7 +12,7 @@ The Telegram bot runs over standard HTTP webhooks (`POST /tg/webhook`) using `ht
     python -c "import secrets; print(secrets.token_hex(16))"
     ```
 
-On every boot, `app/main.py` calls `setup_webhook()` (with `secret_token`) and `setup_commands()` so typing `/` in Telegram suggests the five visible commands. It also adds a **My money** button next to the text box.
+On every boot, `app/main.py` calls `setup_webhook()` (with `secret_token`) and `setup_commands()` so typing `/` in Telegram suggests the visible commands. It also adds a **My money** button next to the text box.
 
 With an empty `TELEGRAM_CHAT_ID` the bot answers nothing but your `chat_id`: no command works until the allowlist is set.
 
@@ -20,7 +20,7 @@ With an empty `TELEGRAM_CHAT_ID` the bot answers nothing but your `chat_id`: no 
 
 ## Command reference
 
-Five commands are suggested by Telegram (`COMMANDS` in `app/services/bot.py`); everything else is one tap away from them, or from the buttons fixed under the text box.
+Six commands are suggested by Telegram (`COMMANDS` in `app/services/bot.py`); everything else is one tap away from them, or from the buttons fixed under the text box.
 
 | Command | What it does |
 |---|---|
@@ -29,8 +29,9 @@ Five commands are suggested by Telegram (`COMMANDS` in `app/services/bot.py`); e
 | `/month` or `/month 03/2026` | Income, expenses, savings, pace and top categories. Buttons to browse months and open the detail, the entries or the PDF. |
 | `/pending` | Wizard for everything that needs your answer. |
 | `/settings` | Budgets, subscriptions, categories, banks, contribution split, detailed PDF and website. |
+| `/web` | The website, how to turn it into a phone icon, and a code to sign in. |
 
-Not suggested, but useful: `/add` (expense with buttons), `/update` (confirm balances) and `/web` (the website, and how to turn it into a phone icon).
+Not suggested, but useful: `/add` (expense with buttons) and `/update` (confirm balances).
 
 ### Older commands
 
@@ -84,6 +85,12 @@ If you have an account of kind `cash`, what you type comes out of it. In bank mo
 ### Balances no bank can read
 
 Savings pots, cash and the total of each investment platform are confirmed with `/update`: one card per balance, **Yes / Type another / Leave it**. For a platform you give a single total, the one its app shows (cash included); positions are not touched and the daily estimate continues from there. In bank mode the review also arrives on day 1 of each month; in manual mode run `/update` when you like.
+
+### Signing in to the website with a code
+
+`/web` → **Sign-in code** gives an 8-digit code for the login page, so you do not need the password. It is only given in a private chat, lasts 5 minutes, works once, and is cancelled after 5 wrong attempts or when you ask for another. Only its hash is kept, in memory, so run a single worker process.
+
+Every sign-in sends a notice with **It was not me**, which closes all sessions and turns the password off until you allow it again. Whoever can open your Telegram can get in, so turn on two-step verification and the passcode lock there.
 
 ### "My money" screen (Mini App)
 
