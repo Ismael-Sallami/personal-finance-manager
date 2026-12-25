@@ -118,3 +118,21 @@ def test_delete(client):
     db.commit()
     c.post(f"/investments/position/{inv.id}/delete", data={"csrf_token": "x"})
     assert db.scalars(select(Investment)).all() == []
+
+
+def test_add_takes_the_valuation_date_of_the_broker(client):
+    from datetime import date
+
+    from app.services.aggregation import latest_investments
+    c, db = client
+    before = date(2026, 1, 15)
+    db.add(Investment(broker="traderepublic", asset="Acme", quantity=Decimal("2"),
+                      invested=Decimal("200"), current_value=Decimal("250"),
+                      withdrawn=Decimal("0"), profit=Decimal("50"), valued_on=before))
+    db.commit()
+    r = c.post("/investments/position/add", data={
+        "csrf_token": "x", "broker": "traderepublic", "asset": "Manual fund",
+        "invested": "300", "current_value": "300"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert {i.asset: i.valued_on for i in latest_investments(db)} == {
+        "Acme": before, "Manual fund": before}

@@ -61,6 +61,8 @@ def test_is_allowed(monkeypatch):
 def test_parse_period():
     assert bot._parse_period("06/2026") == (2026, 6)
     assert bot._parse_period("2026") == (2026, None)
+    assert bot._parse_period("06/26") == (2026, 6)
+    assert bot._parse_period("26") == (2026, None)
 
 
 def test_unauthorised_chat_is_ignored(captured):
@@ -73,7 +75,7 @@ def test_menu_has_buttons(captured):
     _run(bot.handle_update({"message": {"chat": {"id": 999}, "text": "/start"}}))
     chat, text, kb = captured["msgs"][0]
     assert "Finance Manager" in text
-    assert kb is not None and "inline_keyboard" in kb
+    assert kb["is_persistent"] and len(kb["keyboard"]) == 3  # fixed buttons
 
 
 def test_entries_need_confirmation(captured):
@@ -208,10 +210,11 @@ def test_savings_message_mentions_investing(captured):
     s.commit()
     s.close()
     _run(bot.handle_update({"message": {"chat": {"id": 999}, "text": "/savings 06/2026"}}))
-    assert "was invested" in captured["msgs"][-1][1]
+    assert "200.00 € invested" in captured["msgs"][-1][1]
+    assert "Expenses 80.00" in captured["msgs"][-1][1]
     # a month with no investing -> no note
     _run(bot.handle_update({"message": {"chat": {"id": 999}, "text": "/savings 05/2026"}}))
-    assert "was invested" not in captured["msgs"][-1][1]
+    assert "invested" not in captured["msgs"][-1][1]
 
 
 def test_categories_in_range(captured):
@@ -306,3 +309,43 @@ def test_net_button(captured):
         "message": {"message_id": 1, "chat": {"id": 999}},
     }}))
     assert any("Net" in m[1] for m in captured["msgs"])
+
+
+def test_an_empty_allowlist_exposes_nothing(captured, monkeypatch):
+    monkeypatch.setattr(settings, "telegram_chat_id", "", raising=False)
+    assert bot.is_allowed(123) is False
+    _run(bot.handle_update({"message": {"chat": {"id": 123}, "text": "/networth"}}))
+    assert len(captured["msgs"]) == 1 and "123" in captured["msgs"][0][1]  # only your chat id
+    _run(bot.handle_update({"callback_query": {
+        "id": "cb1", "data": "m:networth",
+        "message": {"message_id": 1, "chat": {"id": 123}}}}))
+    assert len(captured["msgs"]) == 1
+
+
+def test_bank_command_never_touches_the_investment_account(captured):
+    from decimal import Decimal
+    from sqlalchemy import select
+    S = sessionmaker(bind=captured["engine"])
+    s = S()
+    s.add(BankAccount(name="Trade Republic", kind="investment", balance=Decimal("3000")))
+    s.commit()
+    s.close()
+    _run(bot.handle_update({"message": {"chat": {"id": 999}, "text": "/bank Trade Republic 500"}}))
+    text = captured["msgs"][-1][1]
+    assert "500.00" in text and "3,500.00" not in text
+    assert {(a.kind, a.balance) for a in S().scalars(select(BankAccount))} == {
+        ("investment", Decimal("3000")), ("account", Decimal("500"))}
+
+
+def test_december_pasted_in_january_is_last_year(captured, monkeypatch):
+    from datetime import date
+    from sqlalchemy import select
+    monkeypatch.setattr(bot, "_today", lambda: date(2027, 1, 4))
+    _run(bot.handle_update({"message": {"chat": {"id": 999}, "text": "December\n- Groceries: 25"}}))
+    preview, kb = captured["msgs"][-1][1], captured["msgs"][-1][2]
+    assert "December 2026" in preview
+    _run(bot.handle_update({"callback_query": {
+        "id": "cb1", "data": kb["inline_keyboard"][0][0]["callback_data"],
+        "message": {"message_id": 5, "chat": {"id": 999}}}}))
+    tx = sessionmaker(bind=captured["engine"])().scalar(select(Transaction))
+    assert (tx.year, tx.month, tx.date) == (2026, 12, date(2026, 12, 1))

@@ -25,7 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import BankAccount, BankLink, CategoryRule, Transaction
+from app.models import BankAccount, BankLink, CategoryRule, InvestmentEvent, Transaction
 
 log = logging.getLogger("bank_sync")
 
@@ -123,6 +123,59 @@ def move_capital(db: Session, platform: str, amount: Decimal,
             log.warning("portfolio contribution %s: %s", platform, type(exc).__name__)
 
 
+# Internal savings movements as the bank words them (Revolut). Edit for your bank.
+_SAVINGS_MOVE = re.compile(r"^(to|from) .*(cuenta remunerada|savings)")
+
+
+def move_savings(db: Session, bank: str, m: BankEntry) -> None:
+    """Transfer between the account and its savings account: the bank does not give the
+    balance of the latter, but it does give every move. It does not touch updated_at (your
+    last manual confirmation); anything dated that day or earlier was already in the
+    balance you gave."""
+    if not _SAVINGS_MOVE.match(norm(m.merchant)):
+        return
+    accounts = [a for a in db.scalars(
+        select(BankAccount).where(BankAccount.kind == "savings")).all()
+        if matches(norm(bank), norm(a.name))]
+    if len(accounts) != 1:
+        return  # none, or several and no way to tell which one
+    acc = accounts[0]
+    if acc.updated_at and m.date <= acc.updated_at.date():
+        return
+    delta = m.amount if m.kind == "expense" else -m.amount
+    acc.balance = max(Decimal("0"), (acc.balance or Decimal("0")) + delta)
+
+
+# --- Cash: using an ATM is not spending, it only moves the money ---
+_ATM = re.compile(r"(?<![a-z])(cajero|atm|cash withdrawal|cash at|retirada de efectivo|reint)"
+                  r"(?![a-z])")
+
+
+def is_atm(text: str) -> bool:
+    t = norm(text)
+    return (bool(_ATM.search(t)) and "bizum" not in t and "comision" not in t
+            and "fee" not in t.split())
+
+
+def move_cash(db: Session, delta: Decimal, on_date: date | None = None) -> BankAccount | None:
+    """Add to or subtract from the cash account (created on the first withdrawal).
+    `on_date`: the date of the bank movement; if it is older than your last confirmation it
+    was already included. Returns the account, or None if there is none or it is ambiguous."""
+    accounts = db.scalars(select(BankAccount).where(BankAccount.kind == "cash")).all()
+    if not accounts and delta > 0:
+        day = (on_date or date.today()) - timedelta(days=1)
+        accounts = [BankAccount(name="Cash", kind="cash", balance=Decimal("0"),
+                                updated_at=datetime(day.year, day.month, day.day))]
+        db.add(accounts[0])
+    if len(accounts) != 1:
+        return None
+    acc = accounts[0]
+    if not (on_date and acc.updated_at and on_date <= acc.updated_at.date()):
+        acc.balance = max(Decimal("0"), (acc.balance or Decimal("0")) + delta)
+    db.flush()
+    return acc
+
+
 # --- Destination by IBAN: the reliable way to know which of your accounts gets the money ---
 IBAN_PREFIX = "iban:"  # learned rules: pattern "iban:ES12..." -> destination
 # Hint table (Spanish bank code -> name) to help you recognise an unknown IBAN.
@@ -155,13 +208,14 @@ def bank_of_iban(iban: str | None) -> str | None:
 
 
 def in_my_name(text: str) -> bool:
-    """Two words of REPORT_OWNER appear in the text."""
-    owner = norm(settings.report_owner)
-    if not owner or owner == "account owner":
+    """The text has your first name and at least one surname (REPORT_OWNER). Surnames
+    alone are not enough: relatives share them. A Bizum is never between your accounts."""
+    owner, t = norm(settings.report_owner), norm(text)
+    if not owner or owner == "account owner" or "bizum" in t:
         return False
     words = [w for w in owner.split() if len(w) >= 3]
-    t = norm(text)
-    return len(words) >= 2 and sum(matches(w, t) for w in words) >= 2
+    return (len(words) >= 2 and matches(words[0], t)
+            and any(matches(w, t) for w in words[1:]))
 
 
 def _is_outgoing(tx: Transaction) -> bool:
@@ -331,23 +385,14 @@ def normalize(raw: dict, bank: str, uid: str) -> BankEntry | None:
 
 
 def text_is_transfer(text: str, bank: str) -> bool:
-    t = norm(text)
-    if any(c in t for c in TRANSFER_KEYS):
-        return True
-    owner = norm(settings.report_owner)
-    if owner and owner != "account owner":
-        if owner in t:
-            return True
-        # Two words of the name are enough ("JANE DOE" for "Jane Q Doe Smith").
-        words = [w for w in owner.split() if len(w) >= 3]
-        if len(words) >= 2 and sum(matches(w, t) for w in words) >= 2:
-            return True
-    return any(b in t for b in OWN_BANKS if b not in norm(bank))
+    return in_my_name(text) or text_is_transfer_without_owner(text, bank)
 
 
 def text_is_transfer_without_owner(text: str, bank: str) -> bool:
     """Transfer recognisable without looking at the owner's name (pots, another bank of yours)."""
     t = norm(text)
+    if "bizum" in t:
+        return False  # you categorise Bizums yourself
     return any(c in t for c in TRANSFER_KEYS) or \
         any(b in t for b in OWN_BANKS if b not in norm(bank))
 
@@ -417,6 +462,7 @@ def assign_category(tx: Transaction, category: str, expense_only: set[str],
     if incoming and (refund or category in expense_only):
         amount = abs(tx.amount)
         if db is not None:
+            db.flush()  # autoflush is off: what was just added must count too
             headroom = month_expense(db, category, tx.year, tx.month, tx.id)
             if headroom < amount:
                 if strict:
@@ -460,9 +506,25 @@ def reopen_negatives(db: Session) -> list[int]:
     return ids
 
 
+DELETED_PREFIX = "deleted:"
+
+
+def _deleted_key(external_id: str) -> str:
+    return DELETED_PREFIX + hashlib.sha256(external_id.encode()).hexdigest()[:40]
+
+
+def remember_deleted(db: Session, external_id: str) -> None:
+    """A bank entry deleted by hand: the sync reads the last days again and, without this
+    mark, it would come back."""
+    key = _deleted_key(external_id)
+    if not db.scalar(select(CategoryRule.id).where(CategoryRule.pattern == key)):
+        db.add(CategoryRule(pattern=key, category="deleted"))
+
+
 def user_rules(db: Session) -> dict[str, str]:
     return {r.pattern: r.category for r in db.scalars(select(CategoryRule)).all()
-            if not r.pattern.startswith((IBAN_PREFIX, PREPAID_PREFIX))}
+            if not r.pattern.startswith((IBAN_PREFIX, PREPAID_PREFIX, "split:", "adjust:",
+                                         DELETED_PREFIX))}
 
 
 def start_date(link: BankLink, today: date) -> date:
@@ -506,40 +568,169 @@ def _account_for(db: Session, link: BankLink) -> BankAccount:
     return acc
 
 
+# --- Trade Republic: its cash movements are not expenses, they feed the portfolio ---
+def _tr_key(external_id: str) -> str:
+    k = f"trmov:{external_id}"
+    if len(k) > 150:
+        k = k[:100] + ":" + hashlib.sha1(k.encode()).hexdigest()[:24]
+    return k
+
+
+def has_mirror(db: Session, kind: str, amount: Decimal, on_date: date,
+               account: str, bank: str) -> bool:
+    """The other half of the movement (opposite sign, same amount, PAIR_DAYS apart) is
+    already in another connected account: a contribution or withdrawal already counted."""
+    kinds = ("expense", "transfer") if kind == "income" else ("income", "transfer")
+    return db.scalar(select(Transaction.id).where(
+        Transaction.origin == "bank", Transaction.kind.in_(kinds), Transaction.amount == amount,
+        Transaction.date >= on_date - timedelta(days=PAIR_DAYS),
+        Transaction.date <= on_date + timedelta(days=PAIR_DAYS),
+        (Transaction.account.is_(None)) | (
+            (Transaction.account != account) & (func.lower(Transaction.account) != bank.lower())),
+    )) is not None
+
+
+_CARD_KEYS = (
+    "card", "tarjeta", "kartenzahlung", "visa", "mastercard", "apple pay", "google pay",
+    "contactless", "pos", "card transaction", "card payment",
+)
+_NOT_CARD_KEYS = (
+    "buy", "sell", "trade", "savings", "sparplan", "kauf", "verkauf", "etf", "accion", "fondo",
+    "invest", "sepa", "payout", "deposit", "withdrawal", "retirada", "dividend", "dividendo",
+    "interest", "intereses", "zinsen", "saveback", "roundup", "round up", "fee", "comision",
+)
+
+
+def _has_card_marker(raw: dict, m: BankEntry) -> bool:
+    """The Enable Banking payload or the description says it is a card payment."""
+    if any(raw.get(k) for k in ("merchant_category_code", "card_number", "masked_pan", "card")):
+        return True
+    btc = raw.get("bank_transaction_code")
+    if isinstance(btc, dict):
+        family = (btc.get("family_code") or "").upper()
+        sub = (btc.get("sub_family_code") or "").upper()
+        code = (btc.get("code") or "").upper()
+        if (family == "CCRD" or sub.startswith(("POS", "CWDL", "CCRD"))
+                or "CCRD" in code or "CARD" in code):
+            return True
+        btc = btc.get("description")
+    prop = raw.get("proprietary_bank_transaction_code")
+    if isinstance(prop, dict):
+        prop = prop.get("code") or prop.get("description")
+    for t in (norm(str(btc or "")), norm(str(prop or ""))):
+        if "ccrd" in t or any(matches(k, t) for k in _CARD_KEYS):
+            return True
+    text = norm(f"{m.merchant} {m.description}")
+    return any(matches(k, text) for k in _CARD_KEYS)
+
+
+def _is_tr_card_purchase(raw: dict, m: BankEntry, rules: dict[str, str],
+                         existing: list[str], bank: str) -> bool:
+    """A Trade Republic card purchase or refund: a real expense in a shop."""
+    from app.services.aggregation import INVESTMENT_CATEGORIES
+    text = f"{m.merchant} {m.description}"
+    if in_my_name(text):
+        return False
+    if _has_card_marker(raw, m):
+        return True
+    if m.kind != "expense" or m.counterparty_iban:
+        return False
+    if norm(bank) in norm(text) or any(matches(k, norm(text)) for k in _NOT_CARD_KEYS):
+        return False
+    cat = categorize(text, rules, existing)
+    return bool(cat) and norm(cat) not in INVESTMENT_CATEGORIES and norm(cat) != norm(TRANSFER)
+
+
+def _save_tr_movements(db: Session, link: BankLink, entries: list[BankEntry],
+                       own_ibans: set[str]) -> int:
+    """Cash movements inside Trade Republic that are neither transfers with your own
+    accounts nor card purchases -> InvestmentEvent of kind 'tr_move'. Does not commit."""
+    keys = [_tr_key(m.external_id) for m in entries]
+    known = set(db.scalars(select(InvestmentEvent.key).where(InvestmentEvent.key.in_(keys))).all())
+    acc = db.get(BankAccount, link.bank_account_id) if link.bank_account_id else None
+    account = acc.name if acc else link.bank
+    created = 0
+    for m, key in zip(entries, keys):
+        if key in known:
+            continue
+        known.add(key)
+        if ((m.counterparty_iban and clean_iban(m.counterparty_iban) in own_ibans)
+                or in_my_name(f"{m.merchant} {m.description}")
+                or has_mirror(db, m.kind, m.amount, m.date, account, link.bank)):
+            continue
+        name = (m.merchant if not m.description or m.description == m.merchant
+                else f"{m.merchant} · {m.description}")
+        db.add(InvestmentEvent(
+            broker="traderepublic", date=m.date, kind="tr_move", name=(name or "")[:200] or None,
+            amount=m.amount if m.kind == "income" else -m.amount, origin="bank", key=key))
+        created += 1
+    return created
+
+
 def save_movements(db: Session, link: BankLink, raws: list[dict],
                    own_ibans: set[str], res: SyncResult) -> None:
     """Normalise, deduplicate, classify and insert. Does not commit."""
-    if link.role == "investment" or is_platform(link.bank):
-        return  # investment platform: only its balance (sync_all sets it)
+    pairs = [(r, m) for r, m in ((r, normalize(r, link.bank, link.uid)) for r in raws) if m]
+    if not (link.role == "investment" or is_platform(link.bank)):
+        _save_entries(db, link, [m for _, m in pairs], own_ibans, res)
+        return
+    # Investment platform: only its balance counts (sync_all sets it), except at Trade
+    # Republic, whose card purchases are expenses and whose cash moves feed the portfolio.
+    from app.services.portfolio import broker_of
+    if broker_of(link.bank) != "traderepublic" or not pairs:
+        return
+    rules, existing = user_rules(db), existing_categories(db)
+    mine = {clean_iban(i) for i in own_ibans if i} | set(iban_destinations(db))
+    card, internal = [], []
+    for raw, m in pairs:
+        is_mine = m.counterparty_iban and clean_iban(m.counterparty_iban) in mine
+        is_card = not is_mine and _is_tr_card_purchase(raw, m, rules, existing, link.bank)
+        (card if is_card else internal).append(m)
+    _save_tr_movements(db, link, internal, mine)
+    _save_entries(db, link, card, own_ibans, res, card_only=True)
+
+
+def _save_entries(db: Session, link: BankLink, entries: list[BankEntry], own_ibans: set[str],
+                  res: SyncResult, card_only: bool = False) -> None:
+    """Deduplicate, classify and insert as Transaction."""
+    if not entries:
+        return
     rules = user_rules(db)
     expense_only = expense_only_categories(db)
     existing_cats = existing_categories(db)
     destinations = iban_destinations(db)
     plans = prepaid_plans(db)
-    entries = [m for m in (normalize(r, link.bank, link.uid) for r in raws) if m]
-    if not entries:
-        return
     ids = [m.external_id for m in entries]
     known = set(db.scalars(
         select(Transaction.external_id).where(Transaction.external_id.in_(ids))).all())
+    deleted = set(db.scalars(select(CategoryRule.pattern).where(
+        CategoryRule.pattern.in_([_deleted_key(i) for i in ids]))).all())
+    known |= {i for i in ids if _deleted_key(i) in deleted}
     acc = _account_for(db, link)
     for m in entries:
         if m.external_id in known:
             continue
         known.add(m.external_id)
-        target = platform_in(f"{m.merchant} {m.description}", link.bank)
         text = f"{m.merchant} {m.description}"
+        target = (None if is_bizum(m.merchant, m.description)
+                  else platform_in(text, link.bank))
         pkey = (prepaid_key(f"{m.description} {m.merchant}", plans)
-                if m.kind == "income" and plans and "bizum" in norm(text) else None)
+                if m.kind == "income" and plans and "bizum" in norm(text) and not card_only
+                else None)
         if pkey:  # Bizum for a prepaid plan: it is not income
             db.add(Transaction(
                 date=m.date, year=m.date.year, month=m.date.month, category=f"Prepaid {pkey}",
                 kind="prepaid", amount=m.amount, note=m.description or None, origin="bank",
                 external_id=m.external_id, merchant=m.merchant, account=acc.name, review=False,
                 pair_reviewed=True, counterparty_iban=clean_iban(m.counterparty_iban) or None))
+            db.flush()
             continue
         by_iban = destinations.get(clean_iban(m.counterparty_iban)) if m.counterparty_iban else None
-        if by_iban and by_iban.startswith("investment:"):
+        if card_only:
+            cat = categorize(text, rules, existing_cats)
+            kind, review = m.kind, cat is None
+            cat = cat or UNCATEGORIZED
+        elif by_iban and by_iban.startswith("investment:"):
             platform = by_iban.split(":", 1)[1]
             if m.kind == "expense":
                 kind, cat, review = "expense", investment_category(existing_cats), False
@@ -550,6 +741,10 @@ def save_movements(db: Session, link: BankLink, raws: list[dict],
                 res.transfers += 1
         elif by_iban:
             kind, cat, review = "transfer", TRANSFER, False
+            res.transfers += 1
+        elif is_atm(text):
+            kind, cat, review = "transfer", TRANSFER, False
+            move_cash(db, m.amount if m.kind == "expense" else -m.amount, m.date)
             res.transfers += 1
         elif (m.counterparty_iban and in_my_name(text)
               and not text_is_transfer_without_owner(text, link.bank)):
@@ -579,8 +774,11 @@ def save_movements(db: Session, link: BankLink, raws: list[dict],
         if kind != "transfer" and not review:
             assign_category(tx, cat, expense_only, db=db)
         db.add(tx)
+        db.flush()
         if kind != "transfer":
             res.new.append(tx)
+        else:
+            move_savings(db, link.bank, m)
 
 
 # PSD2: without the user present, the bank may cap queries at ~4 per day per
@@ -602,7 +800,9 @@ def sync_all(db: Session, today: date | None = None, client=None,
     today = today or date.today()
     res = SyncResult()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    links = db.scalars(select(BankLink)).all()
+    # Investment platforms last: their mirror entries must be in already.
+    links = sorted(db.scalars(select(BankLink)).all(),
+                   key=lambda link: link.role == "investment" or is_platform(link.bank))
     ibans = {link.iban.replace(" ", "") for link in links if link.iban}
     platforms(db)
     for link in links:
@@ -633,7 +833,14 @@ def sync_all(db: Session, today: date | None = None, client=None,
         except Exception as exc:  # one broken account does not stop the others
             db.rollback()
             log.warning("sync %s failed: %s", link.bank, exc)
-            if "429" in str(exc):
+            error = str(exc).lower()
+            if "account_not_accessible" in error:
+                res.errors.append(f"{link.bank}: the bank no longer lets me read this account. "
+                                  "Connect it again with /connect.")
+            elif "aspsp" in error or any(f" {code}" in error for code in (502, 503, 504)):
+                res.errors.append(f"{link.bank}: the bank did not answer (a temporary failure on "
+                                  "its side). It retries on the next sync, no entry is lost.")
+            elif "429" in error:
                 res.errors.append(f"{link.bank}: the bank has reached its query limit for "
                                   "today (PSD2: ~4/day). It retries on its own tomorrow.")
             else:
@@ -646,6 +853,20 @@ def sync_all(db: Session, today: date | None = None, client=None,
     return res
 
 
+def resolve_atms(db: Session) -> int:
+    """Cash withdrawals that were waiting for a category -> cash."""
+    n = 0
+    for tx in db.scalars(select(Transaction).where(
+            Transaction.review.is_(True), Transaction.origin == "bank")
+            .order_by(Transaction.date)).all():
+        if is_atm(f"{tx.merchant} {tx.note}") and not is_platform(tx.account):
+            move_cash(db, tx.amount if tx.kind == "expense" else -tx.amount, tx.date)
+            tx.kind, tx.category, tx.review = "transfer", TRANSFER, False
+            n += 1
+    db.commit()
+    return n
+
+
 def reclassify_pending(db: Session) -> int:
     """Run transfers and rules again over what is pending (e.g. after improving
     the rules or learning a new one). Returns how many stop being pending."""
@@ -655,7 +876,7 @@ def reclassify_pending(db: Session) -> int:
     expense_only = expense_only_categories(db)
     existing_cats = existing_categories(db)
     destinations = iban_destinations(db)
-    n = 0
+    n = resolve_atms(db)
     for tx in db.scalars(select(Transaction).where(Transaction.review.is_(True),
                                                    Transaction.origin == "bank")).all():
         text = f"{tx.merchant} {tx.note}"
@@ -668,9 +889,12 @@ def reclassify_pending(db: Session) -> int:
             if in_my_name(text):
                 continue  # in your name to an account I do not know: you decide
         if is_platform(tx.account):  # e.g. the "Unknown" rows of an investment platform
-            tx.kind, tx.category, tx.review = "transfer", TRANSFER, False
-            n += 1
-            continue
+            from app.services.portfolio import broker_of
+            if (broker_of(tx.account) != "traderepublic"
+                    or (tx.merchant or "").strip().lower() in ("", "unknown")):
+                tx.kind, tx.category, tx.review = "transfer", TRANSFER, False
+                n += 1
+                continue
         if text_is_transfer(text, tx.account or ""):
             tx.kind, tx.category, tx.review = "transfer", TRANSFER, False
             n += 1
@@ -836,14 +1060,25 @@ def suggestion(merchant: str | None, description: str | None,
 PAIR_DAYS = 3
 
 
+def _is_pair_candidate(tx: Transaction) -> bool:
+    """Only what is pending or in your name; never investments nor transfers."""
+    from app.services.aggregation import INVESTMENT_CATEGORIES
+    cat = norm(tx.category)
+    if cat in INVESTMENT_CATEGORIES or cat == norm(TRANSFER):
+        return False
+    return (tx.review or tx.category == UNCATEGORIZED
+            or in_my_name(f"{tx.merchant or ''} {tx.note or ''}"))
+
+
 def detect_pairs(db: Session, since: date | None = None) -> list[tuple[int, int]]:
     """(out_id, in_id) with the same amount, in different accounts and <= PAIR_DAYS
     days apart, that the user has not dismissed yet."""
     since = since or (date.today() - timedelta(days=45))
     base = [Transaction.origin == "bank", Transaction.pair_reviewed.is_(False),
             Transaction.date >= since, Transaction.amount > 0]
-    outs = db.scalars(select(Transaction).where(*base, Transaction.kind == "expense")).all()
-    ins = db.scalars(select(Transaction).where(*base, Transaction.kind == "income")).all()
+    outs, ins = ([t for t in db.scalars(select(Transaction).where(
+        *base, Transaction.kind == kind)).all() if _is_pair_candidate(t)]
+        for kind in ("expense", "income"))
     used, pairs = set(), []
     for o in sorted(outs, key=lambda t: t.date):
         for i in ins:
@@ -911,6 +1146,8 @@ def resolve_advance(db: Session, charge_id: int, income_ids: list[int], accept: 
     """Yes: the incomes subtract from the charge's category, in the charge's month
     (when they are offset); the original date stays in the note. No: not asked again."""
     g = db.get(Transaction, charge_id)
+    if g is None:
+        return
     g.pair_reviewed = True
     for i in income_ids:
         tx = db.get(Transaction, i)

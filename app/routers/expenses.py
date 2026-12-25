@@ -1,7 +1,7 @@
 """Expenses and income: manual entry, text import, monthly and yearly views."""
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
@@ -13,27 +13,23 @@ from app.auth import require_user
 from app.db import get_session
 from app.models import Transaction, User
 from app.security import get_csrf_token, validate_csrf
+from app.services.aggregation import (
+    INVESTMENT_CATEGORIES,
+    consumption,
+    invested_in_period,
+    monthly_flow,
+)
+from app.services.amounts import read_amount
 from app.services.expenses_parse import parse_text
 from app.templating import templates
 
 router = APIRouter(prefix="/expenses")
 
 
-def _parse_amount(raw: str) -> Decimal:
-    """Accepts 1,234.56 / 1.234,56 / 1234.56 / 1234,56 -> Decimal."""
-    s = raw.strip().replace(" ", "")
-    if "," in s and "." in s:
-        # The last separator is the decimal one; the other groups thousands.
-        if s.rfind(",") > s.rfind("."):
-            s = s.replace(".", "").replace(",", ".")
-        else:
-            s = s.replace(",", "")
-    else:
-        s = s.replace(",", ".")
-    try:
-        return Decimal(s).quantize(Decimal("0.01"))
-    except (InvalidOperation, ValueError):
-        return Decimal("0.00")
+def _parse_amount(raw: str) -> Decimal | None:
+    """Accepts 1,234.56 / 1.234,56 / 1,234 / 1234.56 / 1234,56. None if it is not one."""
+    value = read_amount(raw)
+    return value.quantize(Decimal("0.01")) if value is not None else None
 
 
 def _years(db: Session) -> list[int]:
@@ -60,9 +56,12 @@ def index(
     ).all()
 
     by_cat = defaultdict(lambda: {"expense": Decimal("0"), "income": Decimal("0")})
-    total_expense = total_income = Decimal("0")
+    total_expense = total_income = total_invested = Decimal("0")
     for t in txs:
         if t.kind not in ("expense", "income"):  # transfers between own accounts
+            continue
+        if t.kind == "expense" and t.category.lower() in INVESTMENT_CATEGORIES:
+            total_invested += t.amount  # investing is not spending
             continue
         by_cat[t.category][t.kind] += t.amount
         if t.kind == "expense":
@@ -81,7 +80,7 @@ def index(
             "year": year, "month": month, "years": _years(db),
             "txs": txs,
             "total_expense": total_expense, "total_income": total_income,
-            "balance": total_income - total_expense,
+            "balance": total_income - total_expense, "total_invested": total_invested,
             "chart_expenses": {"labels": list(expense_cat.keys()), "data": list(expense_cat.values())},
             "chart_incomes": {"labels": list(income_cat.keys()), "data": list(income_cat.values())},
         },
@@ -104,6 +103,10 @@ def add(
 ):
     if not validate_csrf(request, csrf_token):
         return RedirectResponse(f"/expenses?year={year}&month={month}", status_code=303)
+    value = _parse_amount(amount)
+    if value is None:
+        return RedirectResponse(f"/expenses?year={year}&month={month}&error=amount",
+                                status_code=303)
     kind = "income" if kind == "income" else "expense"
     month = max(1, min(12, month))
     year = max(2000, min(2100, year))
@@ -112,7 +115,7 @@ def add(
     db.add(Transaction(
         date=date(year, month, day), year=year, month=month,
         category=category.strip() or "Uncategorised", kind=kind,
-        amount=_parse_amount(amount), note=(note.strip() or None),
+        amount=value, note=(note.strip() or None),
     ))
     db.commit()
     return RedirectResponse(f"/expenses?year={year}&month={month}", status_code=303)
@@ -131,6 +134,12 @@ def delete(
     if validate_csrf(request, csrf_token):
         tx = db.get(Transaction, tx_id)
         if tx:
+            from app.services.bank_sync import remember_deleted
+            from app.services.duplicates import give_cash_back
+            if tx.external_id:
+                remember_deleted(db, tx.external_id)
+            elif tx.origin == "manual":
+                give_cash_back(db, tx)
             db.delete(tx)
             db.commit()
     return RedirectResponse(f"/expenses?year={year}&month={month}", status_code=303)
@@ -150,6 +159,7 @@ def import_preview(
         return RedirectResponse(f"/expenses?year={year}&month={month}", status_code=303)
     parsed = parse_text(text)
     month = parsed.month or month or date.today().month
+    year = parsed.year or year
     return templates.TemplateResponse(
         "expenses_import_preview.html",
         {
@@ -175,6 +185,12 @@ async def import_save(
     mode = form.get("mode") or "append"
     n = int(form.get("n") or 0)
 
+    # An unreadable amount is reported BEFORE deleting or saving anything.
+    if any(form.get(f"include_{i}") and _parse_amount(form.get(f"amount_{i}")) is None
+           for i in range(n)):
+        return RedirectResponse(f"/expenses?year={year}&month={month}&error=amount",
+                                status_code=303)
+
     # Replace mode: wipe the entries typed by hand in that month before inserting,
     # so re-importing a corrected list does not duplicate every row. Entries that
     # came from the bank are left alone (they would be duplicated again).
@@ -192,7 +208,7 @@ async def import_save(
             continue
         category = (form.get(f"category_{i}") or "").strip() or "Uncategorised"
         kind = "income" if form.get(f"kind_{i}") == "income" else "expense"
-        amount = _parse_amount(form.get(f"amount_{i}") or "0")
+        amount = _parse_amount(form.get(f"amount_{i}"))
         db.add(Transaction(
             date=date(year, month, 1), year=year, month=month,
             category=category, kind=kind, amount=amount, note="imported",
@@ -210,23 +226,11 @@ def yearly(
     db: Session = Depends(get_session),
 ):
     year = year or date.today().year
-    rows = db.execute(
-        select(Transaction.month, Transaction.kind, func.sum(Transaction.amount))
-        .where(Transaction.year == year)
-        .where(Transaction.kind.in_(("expense", "income")))
-        .group_by(Transaction.month, Transaction.kind)
-    ).all()
-    months_e = [0.0] * 12
-    months_i = [0.0] * 12
-    for m, kind, total in rows:
-        if kind == "expense":
-            months_e[m - 1] = float(total or 0)
-        else:
-            months_i[m - 1] = float(total or 0)
+    months_e, months_i = monthly_flow(db, year)
 
     cat_rows = db.execute(
         select(Transaction.category, func.sum(Transaction.amount))
-        .where(Transaction.year == year, Transaction.kind == "expense")
+        .where(Transaction.year == year, *consumption())
         .group_by(Transaction.category)
         .order_by(func.sum(Transaction.amount).desc())
     ).all()
@@ -243,6 +247,7 @@ def yearly(
             "total_expenses": round(sum(months_e), 2),
             "total_incomes": round(sum(months_i), 2),
             "balance": round(sum(months_i) - sum(months_e), 2),
+            "total_invested": invested_in_period(db, year, None),
             "cat": {"labels": cat_labels, "data": cat_data},
         },
     )

@@ -18,6 +18,7 @@ import hashlib
 import logging
 import math
 import re
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
@@ -31,6 +32,11 @@ log = logging.getLogger("portfolio")
 BROKERS = {"Trade Republic": "traderepublic", "MyInvestor": "myinvestor"}
 BROKER_NAMES = {v: k for k, v in BROKERS.items()}
 SPLIT_PREFIX = "split:"
+ADJUST_PREFIX = "adjust:"  # pattern "adjust:<platform>" -> "factor|yyyy-mm-dd"
+# Kinds of InvestmentEvent that are not part of the history of the portfolio: waiting for
+# an answer (pending, tr_move) or already dealt with and kept only so the sync does not
+# import them again (ignored, resolved).
+NOT_HISTORY = ("pending", "tr_move", "ignored", "resolved")
 
 # ISIN -> Yahoo Finance symbol overrides (quoted in EUR when available). Kept empty
 # in the public repo: symbols are resolved via ISIN search (symbol_lookup) and
@@ -279,12 +285,26 @@ def import_statement(db: Session, res) -> dict:
                 "cost": c.get("cost") if c.get("cost") is not None else None,
             })
         _save_positions(db, broker, rows)
+        clear_adjustment(db, broker)
         updated = len(rows)
         # Pending items and estimated buys are now superseded by the snapshot.
         db.execute(delete(InvestmentEvent).where(
             InvestmentEvent.broker == broker,
-            (InvestmentEvent.kind == "pending") | (InvestmentEvent.origin.in_(("bank", "manual"))),
+            (InvestmentEvent.kind.in_(("pending", "tr_move")))
+            | ((InvestmentEvent.kind == "buy") & InvestmentEvent.origin.in_(("bank", "manual"))
+               & ~InvestmentEvent.key.like("base:%")),
         ))
+    elif res.file_type == "tr_transactions":
+        if res.events:  # the CSV has the exact returns: drop those deduced from the bank
+            db.execute(delete(InvestmentEvent).where(
+                InvestmentEvent.broker == broker, InvestmentEvent.origin == "bank",
+                InvestmentEvent.kind.in_(("dividend", "interest")),
+                InvestmentEvent.date <= max(ev.date for ev in res.events)))
+        bought = {ev.isin for ev in res.events if ev.kind == "buy" and ev.isin}
+        if bought:
+            db.execute(delete(InvestmentEvent).where(
+                InvestmentEvent.broker == broker, InvestmentEvent.isin.in_(bought),
+                InvestmentEvent.key.like("base:%")))
     db.commit()
     try:
         value_all(db)
@@ -316,6 +336,61 @@ def _cash_account(db: Session, platform: str, amount: Decimal) -> None:
         db.add(acc)
     acc.balance = amount
     acc.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# --- Total confirmed by the user (a single amount per platform) ---
+def _adjust_rule(db: Session, platform: str) -> CategoryRule | None:
+    return db.scalar(select(CategoryRule).where(
+        CategoryRule.pattern == ADJUST_PREFIX + _norm(platform).replace(" ", "")))
+
+
+def adjustment(db: Session, platform: str) -> tuple[Decimal, date | None]:
+    """(factor, confirmation date): real value = estimate x factor."""
+    r = _adjust_rule(db, platform)
+    if r is None:
+        return Decimal("1"), None
+    factor, day = r.category.split("|")
+    return Decimal(factor), date.fromisoformat(day)
+
+
+def set_total(db: Session, platform: str, total: Decimal, day: date) -> None:
+    """The real invested value in `platform` on `day`. Does not commit."""
+    base = next((p["base"] for p in investment_values(db) if p["platform"] == platform
+                 and p["mode"] == "market"), Decimal("0"))
+    if base <= 0:
+        raise ValueError("I have no prices for that platform yet, so I cannot estimate from there.")
+    value = f"{total / base:.12f}|{day.isoformat()}"
+    r = _adjust_rule(db, platform)
+    if r:
+        r.category = value
+    else:
+        db.add(CategoryRule(pattern=ADJUST_PREFIX + _norm(platform).replace(" ", ""),
+                            category=value))
+    db.flush()
+
+
+def clear_adjustment(db: Session, broker: str) -> None:
+    """Exact positions arrived: the previous factor no longer applies."""
+    r = _adjust_rule(db, BROKER_NAMES.get(broker, broker))
+    if r:
+        db.delete(r)
+        db.flush()
+
+
+@contextmanager
+def _keeping_total(db: Session, broker: str, on_date: date):
+    """Assigning money that was already inside the confirmed total (date <= confirmation)
+    must not add it again: it changes the split, not the total."""
+    name = BROKER_NAMES.get(broker, broker)
+    _, day = adjustment(db, name)
+    if day is None or on_date > day:
+        yield
+        return
+    before = sum((p["value"] for p in investment_values(db) if p["platform"] == name),
+                 Decimal("0"))
+    yield
+    db.flush()
+    set_total(db, name, before, day)
 
 
 # --- Contribution split (e.g. MyInvestor: 80 EM / 60 SP500 / 60 MSCI) ---
@@ -405,8 +480,9 @@ def contribution(db: Session, platform: str, amount: Decimal, on_date: date, ref
         for key, weight in split:
             share = _q(amount * weight / total)
             inv = by_key.get(key)
-            u = _buy(db, broker, inv, share, on_date, f"split:{ref}:{key}", "bank") \
-                if inv is not None else Decimal("0")
+            with _keeping_total(db, broker, on_date):
+                u = _buy(db, broker, inv, share, on_date, f"split:{ref}:{key}", "bank") \
+                    if inv is not None else Decimal("0")
             if u == 0:  # no price today or holding no longer owned: keep it pending
                 unassigned += share
         if unassigned <= 0:
@@ -426,17 +502,30 @@ def pending_contributions(db: Session) -> list[InvestmentEvent]:
                       .order_by(InvestmentEvent.date)).all()
 
 
+def pending_tr_moves(db: Session) -> list[InvestmentEvent]:
+    """Trade Republic cash movements to clarify. Those already inside the total the user
+    confirmed (date <= confirmation) are not asked about."""
+    q = select(InvestmentEvent).where(InvestmentEvent.kind == "tr_move")
+    _, day = adjustment(db, BROKER_NAMES["traderepublic"])
+    if day:
+        q = q.where(InvestmentEvent.date > day)
+    return db.scalars(q.order_by(InvestmentEvent.date, InvestmentEvent.id)).all()
+
+
 def assign_pending(db: Session, ev_id: int, parts: list[tuple[str, Decimal | None]]) -> list[str]:
-    """Assign a pending contribution. parts: [(asset query, amount|None=all)].
+    """Assign a pending contribution, or cash that left Trade Republic.
+    parts: [(asset query, amount|None=all)].
     A name that does not match an existing holding is searched on Yahoo and created."""
     ev = db.get(InvestmentEvent, ev_id)
-    if ev is None or ev.kind != "pending":
+    is_move = ev is not None and ev.kind == "tr_move"
+    if ev is None or not (ev.kind == "pending" or (is_move and Decimal(ev.amount) < 0)):
         raise ValueError("That contribution is no longer pending.")
-    remaining, done = Decimal(ev.amount), []
+    total = abs(Decimal(ev.amount))
+    remaining, done = total, []
     for text, amt in parts:
         amt = remaining if amt is None else amt
         if amt <= 0 or amt > remaining + Decimal("0.01"):
-            raise ValueError(f"Amounts do not match {ev.amount} €")
+            raise ValueError(f"Amounts do not match {total} €")
         inv = resolve_asset(db, ev.broker, text)
         if inv is None:
             sym = symbol_for(None, text)
@@ -452,15 +541,108 @@ def assign_pending(db: Session, ev_id: int, parts: list[tuple[str, Decimal | Non
             )
             db.add(inv)
             db.flush()
-        u = _buy(db, ev.broker, inv, amt, ev.date, f"asig:{ev.id}:{inv.id}", "manual")
+        with _keeping_total(db, ev.broker, ev.date):
+            u = _buy(db, ev.broker, inv, amt, ev.date, f"asig:{ev.id}:{inv.id}", "manual")
+        if u == 0:  # taking it as done would lose that money
+            raise ValueError(f"No price for {inv.asset} right now; try again later")
         done.append(f"{inv.asset}: {amt} € → {u} units")
         remaining -= amt
     if remaining > Decimal("0.01"):
-        ev.amount = remaining  # unassigned remainder stays pending
+        ev.amount = -remaining if is_move else remaining  # the remainder stays pending
+    elif is_move:  # keep the row (and its key) so the sync does not import it again
+        ev.kind, ev.amount = "resolved", Decimal("0")
     else:
         db.delete(ev)
     db.commit()
     return done
+
+
+def sell_position(db: Session, ev_id: int, inv_id: int) -> str:
+    """Apply a sale from money that came into Trade Republic ('tr_move'). Units at
+    today's price; quantity and cost go down (average cost), the position is removed when it
+    reaches ~0, and a 'sell' event is recorded for /returns."""
+    from app.services.extractos import StatementEvent, portfolio_from_events
+    ev = db.get(InvestmentEvent, ev_id)
+    if ev is None or ev.kind != "tr_move" or Decimal(ev.amount) <= 0:
+        raise ValueError("That movement is no longer pending.")
+    inv = db.get(Investment, inv_id)
+    if inv is None or inv.broker != ev.broker:
+        raise ValueError("That asset is no longer in your portfolio.")
+    held = Decimal(inv.quantity or 0)
+    if held <= 0:
+        raise ValueError(f"You have no units of {inv.asset} to sell.")
+    sym = inv.yahoo_symbol or symbol_for(inv.isin, inv.asset)
+    q = quote(sym) if sym else None
+    price = q[0] if q else inv.current_price
+    if not price or price <= 0:
+        raise ValueError(f"No price for {inv.asset} right now; try again later")
+    if q:
+        inv.yahoo_symbol, inv.previous_price = sym, q[1]
+
+    amount = Decimal(ev.amount)
+    units = min((amount / price).quantize(Decimal("0.000001")), held)
+    closed = held - units <= Decimal("0.000001")
+    if closed:
+        units = held
+
+    isin = inv.isin or (inv.yahoo_symbol or inv.asset)[:20]
+    history = portfolio_from_events([
+        StatementEvent(date=e.date, kind=e.kind, isin=e.isin, name=e.name,
+                       units=e.units, price=e.price, amount=e.amount, fee=e.fee)
+        for e in db.scalars(select(InvestmentEvent).where(
+            InvestmentEvent.broker == ev.broker, InvestmentEvent.kind.notin_(NOT_HISTORY))
+            .order_by(InvestmentEvent.date, InvestmentEvent.id)).all()])
+    if history.get(isin, {}).get("units", Decimal("0")) <= Decimal("0.000001"):
+        # No buys on record: store the cost so the gain of the sale can be worked out.
+        cost = _q(Decimal(inv.invested or 0))
+        key = f"base:{ev.id}:{inv.id}"
+        if not db.scalar(select(InvestmentEvent.id).where(InvestmentEvent.key == key)):
+            db.add(InvestmentEvent(
+                broker=ev.broker, date=min(inv.valued_on or ev.date, ev.date), kind="buy",
+                isin=isin, name=inv.asset, units=held,
+                price=(cost / held).quantize(Decimal("0.0001")), amount=-cost,
+                fee=Decimal("0"), origin="manual", key=key))
+            db.flush()
+
+    name = inv.asset
+    if closed:
+        db.delete(inv)
+    else:
+        cost = Decimal(inv.invested or 0)
+        inv.quantity = held - units
+        inv.invested = max(Decimal("0"), _q(cost - _q(cost * units / held)))
+        inv.current_price = price
+        inv.current_value = _q(inv.quantity * price)
+        inv.profit = _q(inv.current_value - inv.invested)
+        inv.price_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    key = f"sell:{ev.id}:{inv_id}"
+    if not db.scalar(select(InvestmentEvent.id).where(InvestmentEvent.key == key)):
+        db.add(InvestmentEvent(
+            broker=ev.broker, date=ev.date, kind="sell", isin=isin, name=name, units=units,
+            price=price, amount=amount, fee=Decimal("0"), origin="manual", key=key))
+    ev.kind, ev.amount = "resolved", Decimal("0")
+    db.commit()
+    return (f"Sale of {name}: {units.normalize():f} units at {price:.2f} €"
+            + (" (position closed)" if closed else ""))
+
+
+def classify_tr_move(db: Session, ev_id: int, kind: str) -> Decimal:
+    """Settle a 'tr_move' as dividend, interest or ignored. Returns its amount."""
+    ev = db.get(InvestmentEvent, ev_id)
+    if ev is None or ev.kind != "tr_move":
+        raise ValueError("That movement is no longer pending.")
+    amount = abs(Decimal(ev.amount))
+    if kind in ("dividend", "interest"):
+        if Decimal(ev.amount) <= 0:
+            raise ValueError("Only incoming money can be a dividend or interest.")
+        ev.kind, ev.origin = kind, "manual"
+    elif kind == "ignored":
+        ev.kind, ev.amount = "ignored", Decimal("0")
+    else:
+        raise ValueError(f"Unknown kind: {kind}")
+    db.commit()
+    return amount
 
 
 def _broker_date(db: Session, broker: str) -> date:
@@ -470,7 +652,9 @@ def _broker_date(db: Session, broker: str) -> date:
 
 # --- What counts towards net worth ---
 def investment_values(db: Session) -> list[dict]:
-    """Per platform: {platform, value, invested, today, mode: market|capital, positions}."""
+    """Per platform: {platform, value, invested, today, mode: market|capital, positions}.
+    In market mode also `base` (the estimate before your adjustment) and `confirmed`
+    (date of the last total you gave, or None)."""
     from app.services.aggregation import invested_capital, latest_investments
     all_latest = latest_investments(db)
     out, with_positions = [], set()
@@ -487,16 +671,20 @@ def investment_values(db: Session) -> list[dict]:
         invested = sum((Decimal(p.invested or 0) for p in ps), Decimal("0"))
         today = sum((Decimal(p.quantity) * (p.current_price - p.previous_price)
                      for p in ps if p.quantity and p.current_price and p.previous_price), Decimal("0"))
+        factor, confirmed = adjustment(db, name)
         out.append({
-            "platform": name, "value": _q(value), "invested": _q(invested),
-            "today": _q(today), "mode": "market", "positions": ps,
+            "platform": name, "value": _q(value * factor), "base": value,
+            "invested": _q(invested), "today": _q(today * factor), "mode": "market",
+            "positions": ps, "confirmed": confirmed,
         })
     others = [i for i in all_latest if i.broker not in BROKERS.values()]
     for broker in sorted({i.broker for i in others}):  # e.g. Kraken: valued as before
         ps = [i for i in others if i.broker == broker]
+        base = sum((Decimal(i.current_value or 0) for i in ps), Decimal("0"))
+        factor, confirmed = adjustment(db, broker.title())
         out.append({
-            "platform": broker.title(),
-            "value": _q(sum((Decimal(i.current_value or 0) for i in ps), Decimal("0"))),
+            "platform": broker.title(), "confirmed": confirmed,
+            "value": _q(base * factor), "base": base,
             "invested": _q(sum((Decimal(i.invested or 0) for i in ps), Decimal("0"))),
             "today": Decimal("0"), "mode": "market", "positions": ps,
         })
@@ -518,7 +706,8 @@ def returns(db: Session) -> dict:
     evs = [
         StatementEvent(date=e.date, kind=e.kind, isin=e.isin, name=e.name,
                        units=e.units, price=e.price, amount=e.amount, fee=e.fee)
-        for e in db.scalars(select(InvestmentEvent).where(InvestmentEvent.kind != "pending")
+        for e in db.scalars(select(InvestmentEvent).where(
+            InvestmentEvent.kind.notin_(NOT_HISTORY))
                             .order_by(InvestmentEvent.date, InvestmentEvent.id)).all()
     ]
     return returns_summary(evs) if evs else {}
@@ -559,6 +748,7 @@ def adjust_position(db: Session, broker: str, text: str, value: Decimal,
         inv.invested = _q(value)
     inv.profit = _q(inv.current_value - inv.invested)
     inv.price_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    clear_adjustment(db, broker)
     db.commit()
     return inv
 

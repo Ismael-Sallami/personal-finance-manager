@@ -8,14 +8,9 @@ module validates and dispatches it. Security:
     empty (setup mode), the bot replies with the chat_id so the owner can put it
     in TELEGRAM_CHAT_ID.
 
-It supports a button menu (inline keyboards and callback queries) and asks for
-confirmation before saving anything. Commands:
-  /start /menu /help · /summary [mm/yyyy] · /networth · /report [mm/yyyy]
-  /expenses [mm/yyyy] · /cashflow [yyyy] · /savings [mm/yyyy] · /banks
-  /bank <name> <balance>  (creates or updates an account)
-  Analysis: /pace /merchants /subscriptions /pending /budget /categories
-  Bank mode: /sync /connections /connect /disconnect (see bot_banks.py)
-  Free text with expense lines -> preview with Confirm/Cancel.
+Visible commands: /menu /money /month /pending /settings. The older ones still work when
+typed and are reached through buttons. Free text with expense lines -> preview with
+Confirm/Cancel; a bare amount -> pick the category with buttons.
 """
 from __future__ import annotations
 
@@ -48,6 +43,10 @@ def _url(method: str) -> str:
     return API.format(token=settings.telegram_bot_token, method=method)
 
 
+def _today() -> date:
+    return date.today()
+
+
 # --- Inline keyboards ---
 def _kb(rows: list[list[tuple[str, str]]]) -> dict:
     """Build an inline_keyboard from rows of (text, callback_data)."""
@@ -56,69 +55,29 @@ def _kb(rows: list[list[tuple[str, str]]]) -> dict:
     ]}
 
 
-def menu_kb(pending: int = 0, bank_mode: bool | None = None) -> dict:
-    """Menu by sections: this month · analysis · money · banks · reports.
-    The bank section only shows in bank mode."""
-    if bank_mode is None:
-        bank_mode = settings.bank_sync_enabled
-    pend = f"🏷 Pending ({pending})" if pending else "🏷 Pending"
-    rows = [
-        [("📊 Summary", "m:summary"), ("⏱ Pace", "m:pace"), ("📐 Net", "m:net")],
-        [("🧾 Expenses", "m:cats"), ("💶 Income", "m:income"), ("📋 Breakdown", "m:breakdown")],
-        [("🏪 Merchants", "m:merchants"), ("🗂 Categories", "m:categories")],
-        [("🔁 Subscriptions", "m:subs"), ("🎯 Budgets", "m:budget")],
-        [("📈 Portfolio", "m:portfolio"), ("💰 Returns", "m:returns")],
-        [("💼 Net worth", "m:networth"), ("🏦 Balances", "m:banks"), ("📊 Cashflow", "m:cashflow")],
-    ]
-    if bank_mode:
-        rows += [
-            [(pend, "m:pending"), ("✏️ Move", "m:move"), ("🔄 Sync", "m:sync")],
-            [("🔗 Connections", "m:connections"), ("➕ Connect bank", "m:connect")],
-        ]
-    rows += [
-        [("📄 PDF report", "m:report"), ("📋 Detailed PDF", "m:detailed")],
-        [("❓ Help", "m:help")],
-    ]
-    return _kb(rows)
+# Buttons fixed under the text box: always at hand, no commands to type.
+SHORTCUTS = {
+    "➕ Add expense": "/add", "💰 My money": "/money",
+    "📊 This month": "/month", "🏷 Pending": "/pending",
+    "🔄 Update balances": "/update", "⚙️ Settings": "/settings",
+}
 
 
-MENU_KB = menu_kb(bank_mode=False)  # backwards compatible
+def fixed_keyboard() -> dict:
+    t = list(SHORTCUTS)
+    return {"keyboard": [[{"text": x} for x in t[i:i + 2]] for i in range(0, len(t), 2)],
+            "resize_keyboard": True, "is_persistent": True,
+            "input_field_placeholder": "Type an amount or tap a button"}
 
-# Commands Telegram suggests when typing "/" (setMyCommands). Order = order in
-# the list. Names: lower case, no accents, <= 32 characters.
+
+# Commands Telegram suggests when typing "/" (setMyCommands). The rest still work when
+# typed, but they are not announced: buttons lead to them.
 COMMANDS = [
-    ("menu", "Menu with buttons"),
-    ("summary", "Income, expenses, savings and pace of the month [mm/yyyy]"),
-    ("pace", "Spent so far, projection and comparison with last month"),
-    ("expenses", "Expenses by category [mm/yyyy]"),
-    ("income", "Income by category [mm/yyyy]"),
-    ("merchants", "Where the money goes [mm/yyyy]"),
-    ("subscriptions", "Detected monthly charges and their yearly cost"),
-    ("pending", "Categorise new movements (it learns)"),
-    ("categories", "Your categories and the ones created on their own"),
-    ("move", "Fix the category of an entry [text]"),
-    ("breakdown", "Entries one by one [mm/yyyy] [category]"),
-    ("budget", "See budgets or set one: Category amount"),
-    ("net", "Income - expenses [mm/yyyy | yyyy | range]"),
-    ("savings", "Savings of the period [mm/yyyy]"),
-    ("cashflow", "Income vs expenses of the year [yyyy]"),
-    ("portfolio", "Market-valued portfolio, return and today's change"),
-    ("returns", "Dividends, interest and realised gains by year"),
-    ("split", "How contributions are split: platform asset amount..."),
-    ("adjust", "Adjust a position: platform asset value [gain | gain%]"),
-    ("networth", "Investments + banks"),
-    ("balance", "Balances by kind; set one: name amount (savings, cash...)"),
-    ("prepaid", "Expense paid for you in advance: key months mm/yyyy"),
-    ("invested", "Invested capital per platform [name amount]"),
-    ("banks", "Balance of each account"),
-    ("bank", "Set a balance by hand: name balance"),
-    ("sync", "Fetch the bank movements now"),
-    ("connections", "Connected banks and days of consent left"),
-    ("connect", "Connect or renew a bank (read-only)"),
-    ("disconnect", "Disconnect a bank (revokes the consent)"),
-    ("report", "PDF with charts [mm/yyyy | yyyy | range]"),
-    ("detailed", "Detailed PDF [period]"),
-    ("help", "All the commands"),
+    ("menu", "Summary and buttons always at hand"),
+    ("money", "All your money: banks, savings, investments"),
+    ("month", "How the month is going: income, expenses, savings"),
+    ("pending", "Categorise new movements"),
+    ("settings", "Banks, budgets, categories and reports"),
 ]
 
 
@@ -127,33 +86,52 @@ async def setup_commands() -> None:
     payload = {"commands": [{"command": c, "description": d} for c, d in COMMANDS]}
     async with httpx.AsyncClient(timeout=TIMEOUT) as c:
         r = await c.post(_url("setMyCommands"), json=payload)
-    log.info("setMyCommands -> %s", r.status_code)
+        log.info("setMyCommands -> %s", r.status_code)
+        from app.services.bot_money import screen_url
+        if screen_url():  # fixed button next to the text box
+            for chat_id in settings.allowed_chat_ids:
+                r = await c.post(_url("setChatMenuButton"), json={
+                    "chat_id": chat_id, "menu_button": {
+                        "type": "web_app", "text": "My money", "web_app": {"url": screen_url()}}})
+                log.info("setChatMenuButton -> %s", r.status_code)
 
 
 def _menu_text() -> tuple[str, dict]:
+    """What matters at a glance + the fixed buttons."""
     from app.services import bot_banks as bb
-    pending = 0
-    if settings.bank_sync_enabled:
-        db = SessionLocal()
-        try:
-            pending = bb.pending_count(db)
-        except Exception:
-            pending = 0
-        finally:
-            db.close()
-    text = ("🤖 <b>Finance Manager</b>\nWhat do you want to see? "
-            "Type <code>/</code> to list every command.")
-    return text, menu_kb(pending)
+    from app.services.aggregation import period_totals
+    from app.services.balances import overview
+    today = _today()
+    lines = ["🤖 <b>Finance Manager</b>", ""]
+    db = SessionLocal()
+    try:
+        expense, income = period_totals(db, today.year, today.month)
+        lines += [f"💰 You have <b>{money(overview(db, today)['total'])}</b>",
+                  f"📊 {MONTHS[today.month]}: spent {money(expense)} · "
+                  f"saved {money(income - expense)}"]
+        n = bb.total_pending(db)
+        lines.append(f"🏷 {n} to review: /pending" if n else "🏷 Nothing pending")
+    except Exception as exc:  # the menu must always show up
+        log.warning("menu: %s", type(exc).__name__)
+    finally:
+        db.close()
+    return "\n".join(lines + ["", "To record an expense, just type the amount."]), fixed_keyboard()
 
 
 # --- Sending (async, used by the webhook) ---
-async def send_message(chat_id: str | int, text: str, reply_markup: dict | None = None) -> None:
+async def send_message(chat_id: str | int, text: str, reply_markup: dict | None = None) -> bool:
     payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
                "disable_web_page_preview": True}
     if reply_markup is not None:
         payload["reply_markup"] = reply_markup
-    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
-        await c.post(_url("sendMessage"), json=payload)
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+            r = await c.post(_url("sendMessage"), json=payload)
+            r.raise_for_status()
+            return True
+    except Exception as exc:
+        log.warning("send_message failed: %s", exc)
+        return False
 
 
 async def edit_message_text(chat_id: str | int, message_id: int, text: str,
@@ -167,9 +145,12 @@ async def edit_message_text(chat_id: str | int, message_id: int, text: str,
 
 
 async def answer_callback_query(callback_id: str, text: str = "") -> None:
-    async with httpx.AsyncClient(timeout=TIMEOUT) as c:
-        await c.post(_url("answerCallbackQuery"),
-                     json={"callback_query_id": callback_id, "text": text})
+    try:  # it only stops the spinner of the button: if it fails, the button must still work
+        async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+            await c.post(_url("answerCallbackQuery"),
+                         json={"callback_query_id": callback_id, "text": text})
+    except Exception as exc:
+        log.warning("answer_callback_query: %s", type(exc).__name__)
 
 
 MAX_STATEMENT = 5 * 1024 * 1024  # 5 MB: plenty for statements; protects small containers
@@ -214,22 +195,27 @@ def send_document_sync(chat_id: str | int, data: bytes, filename: str,
     r.raise_for_status()
 
 
-def send_message_sync(chat_id: str | int, text: str) -> None:
+def send_message_sync(chat_id: str | int, text: str, reply_markup: dict | None = None) -> bool:
+    payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
     try:
-        httpx.post(_url("sendMessage"), json={
-            "chat_id": chat_id, "text": text, "parse_mode": "HTML",
-        }, timeout=TIMEOUT)
+        r = httpx.post(_url("sendMessage"), json=payload, timeout=TIMEOUT)
+        r.raise_for_status()
+        return True
     except Exception as exc:
         log.warning("send_message_sync failed: %s", exc)
+        return False
 
 
 async def setup_webhook() -> None:
-    """Register the webhook with Telegram. Idempotent."""
+    """Register the webhook with Telegram. Idempotent. The queue is not dropped: it holds
+    what you wrote while the app slept or was being deployed."""
     if not settings.public_base_url:
         log.info("PUBLIC_BASE_URL is empty: the webhook is not registered.")
         return
     url = settings.public_base_url.rstrip("/") + "/tg/webhook"
-    payload = {"url": url, "drop_pending_updates": True,
+    payload = {"url": url, "drop_pending_updates": False,
                "allowed_updates": ["message", "callback_query"]}
     if settings.telegram_webhook_secret:
         payload["secret_token"] = settings.telegram_webhook_secret
@@ -241,12 +227,17 @@ async def setup_webhook() -> None:
 # --- Authorisation ---
 def is_allowed(chat_id: str | int) -> bool:
     allow = settings.allowed_chat_ids
-    return (not allow) or (str(chat_id) in allow)
+    return bool(allow) and (str(chat_id) in allow)
 
 
 # --- Period parsing, "mm/yyyy" ---
+def _full_year(text: str) -> int:
+    y = int(text)
+    return y + 2000 if 0 <= y < 100 else y
+
+
 def _parse_period(arg: str) -> tuple[int, int | None]:
-    today = date.today()
+    today = _today()
     arg = (arg or "").strip()
     if not arg:
         return today.year, today.month
@@ -254,12 +245,12 @@ def _parse_period(arg: str) -> tuple[int, int | None]:
     if "/" in arg:
         mm, yy = arg.split("/", 1)
         try:
-            return int(yy), max(1, min(12, int(mm)))
+            return _full_year(yy), max(1, min(12, int(mm)))
         except ValueError:
             return today.year, today.month
     # A year on its own.
     try:
-        return int(arg), None
+        return _full_year(arg), None
     except ValueError:
         return today.year, today.month
 
@@ -292,11 +283,12 @@ def _parse_range(arg: str) -> tuple[int, int, int, int, str]:
 
 
 def _net_txt(arg: str) -> str:
-    from app.services.aggregation import range_totals
+    from app.services.aggregation import invested_in_range, investment_note, range_totals
     y1, m1, y2, m2, label = _parse_range(arg)
     db = SessionLocal()
     try:
         expense, income = range_totals(db, y1, m1, y2, m2)
+        invested = invested_in_range(db, y1, m1, y2, m2)
     finally:
         db.close()
     net = income - expense
@@ -305,48 +297,26 @@ def _net_txt(arg: str) -> str:
         f"📐 <b>Net · {label}</b>\n"
         f"Income: {money(income)}\n"
         f"Expenses: {money(expense)}\n"
-        f"{icon} <b>Net: {money(net)}</b>"
+        f"{icon} <b>Net: {money(net)}</b>{investment_note(net, invested)}"
     )
 
 
 HELP = (
     "🤖 <b>Finance Manager</b>\n\n"
-    "Tap a button or write to me. To add entries, send me lines:\n"
-    "<code>- Groceries: 15-1+3\n- Expense: Fuel: 50\n- Income: Salary: 1200</code>\n\n"
-    "Commands:\n"
-    "/menu — buttons\n"
-    "/summary [mm/yyyy] — income, expenses, savings, net worth\n"
-    "/net [mm/yyyy | yyyy | mm/yyyy mm/yyyy] — income, expenses and net (ranges allowed)\n"
-    "/networth — investments and banks\n"
-    "/portfolio — market-valued portfolio · /returns — dividends, interest, sales\n"
-    "/split [platform asset amount…] · /adjust platform asset value [gain | gain%]\n"
-    "📥 Send me a broker statement (PDF/CSV) to update your portfolio in detail\n"
-    "/balance [name amount] — balances by kind; accounts the app cannot read (savings, cash)\n"
-    "/prepaid [key months mm/yyyy] — e.g. a family plan others pay for a year\n"
-    "/invested [platform amount] — invested capital (Trade Republic, MyInvestor...)\n"
-    "/banks — balance per account\n"
-    "/bank &lt;name&gt; &lt;balance&gt; — update an account\n"
-    "/expenses [mm/yyyy] — expenses by category\n"
-    "/income [mm/yyyy] — income by category\n"
-    "/cashflow [yyyy] — income vs expenses of the year\n"
-    "/savings [mm/yyyy] — savings of the period\n"
-    "/report [mm/yyyy | yyyy | mm/yyyy mm/yyyy] — PDF with charts (ranges allowed)\n"
-    "/detailed [period] — full PDF: net worth, categories and cashflow\n\n"
-    "<b>Analysis</b>\n"
-    "/pace — spent so far, projection and comparison with last month\n"
-    "/merchants [mm/yyyy] — where the money goes\n"
-    "/subscriptions — detected monthly charges\n"
+    "/menu — summary and buttons always at hand\n"
+    "/money — all your money at a glance\n"
+    "/month [mm/yyyy] — income, expenses and savings\n"
     "/pending — categorise new movements (it learns)\n"
-    "/categories — your categories and the base ones\n"
-    "/move [text] — fix a wrongly classified entry\n"
-    "/breakdown [mm/yyyy] [category] — entries one by one\n"
-    "/budget [category amount] — see or set budgets\n\n"
-    "<b>Bank sync</b> (bank mode only, see docs/BANK_SYNC.md)\n"
-    "/sync — fetch the movements now\n"
-    "/connections — connected banks and days of consent left\n"
-    "/connect — connect or renew a bank (buttons)\n"
-    "/disconnect — remove a bank (what was imported stays)\n\n"
-    "💡 Type <code>/</code> and Telegram suggests the commands."
+    "/settings — banks, budgets, categories and reports\n"
+    "/web — the website with charts, and how to make it a phone icon\n\n"
+    "<b>Record something by hand</b>: no command needed\n"
+    "Type just the amount (<code>10</code>) and pick the category with buttons.\n"
+    "All at once also works: <code>Haircut 10</code>\n"
+    "Several lines too: <code>- Groceries: 15-1+3\n- Income: Salary: 1200</code>\n"
+    "With a cash account, what you type comes out of it (and ATM withdrawals go into it).\n\n"
+    "<b>Accounts by hand</b>: <code>/balance Savings 1500</code>\n"
+    "📥 You can also send me a broker statement (PDF/CSV).\n"
+    "<i>The older commands still work when you type them: docs/telegram-bot.md</i>"
 )
 
 
@@ -397,6 +367,7 @@ async def handle_update(update: dict) -> None:
             log.warning("update from an unauthorised chat: %s", chat_id)
         return
 
+    text = SHORTCUTS.get(text, text)  # fixed button -> its command
     cmd = text.split()[0].lower()
     arg = text[len(cmd):].strip()
 
@@ -405,9 +376,23 @@ async def handle_update(update: dict) -> None:
     if cmd.startswith("/") and cmd != "/connect":
         from app.services import bot_banks as bb
         bb._WAITING_BANK.clear()  # another command cancels the bank search
+    if cmd.startswith("/"):
+        from app.services import bot_money as bm
+        bm._WAITING_BALANCE.clear()
 
     if cmd in ("/start", "/menu"):
         text_, kb = _menu_text()
+        await send_message(chat_id, text_, reply_markup=kb)
+    elif cmd in ("/money", "/month", "/update", "/settings"):
+        await _money_cmd(chat_id, cmd, arg)
+    elif cmd == "/add":
+        from app.services import bot_add as ba
+        _forget_waits()
+        text_, kb = ba.ask_amount()
+        await send_message(chat_id, text_, reply_markup=kb)
+    elif cmd == "/web":
+        from app.services import bot_money as bm
+        text_, kb = bm.web_txt()
         await send_message(chat_id, text_, reply_markup=kb)
     elif cmd == "/help":
         await send_message(chat_id, HELP)
@@ -443,12 +428,27 @@ async def handle_update(update: dict) -> None:
         await send_message(chat_id, "Command not recognised. /help")
     else:
         from app.services import bot_banks as bb
+        from app.services import bot_add as ba
+        from app.services import bot_money as bm
         from app.services import bot_portfolio as bp
+        if bm.waiting_for_balance():  # reply to "✏️ Type another"
+            if ":" not in text and "\n" not in text:
+                text_, kb = bm.typed_balance(text)
+                await send_message(chat_id, text_, reply_markup=kb)
+                return
+            bm._WAITING_BALANCE.clear()  # these are entries: forget the wait
         if bp.waiting_for_split() and ":" not in text and "\n" not in text:
             await send_message(chat_id, bp.split_typed(text))
             if not bp.waiting_for_split():
                 text_, kb = bb.next_pending()
                 await send_message(chat_id, text_, reply_markup=kb)
+            return
+        amount = ba.bare_amount(text)
+        if amount is not None:  # "10": an expense, and the category is picked with buttons
+            bb._WAITING.clear()
+            bb._WAITING_BANK.clear()
+            text_, kb = ba.choose_category(amount)
+            await send_message(chat_id, text_, reply_markup=kb)
             return
         if bb.waiting_for_bank() and ":" not in text and "\n" not in text \
                 and not bb.waiting_for_category():  # search in "➕ Other bank"
@@ -466,6 +466,15 @@ async def handle_update(update: dict) -> None:
         await _preview_entries(chat_id, text)
 
 
+def _forget_waits() -> None:
+    """A number typed from now on is an expense, not another answer."""
+    from app.services import bot_banks as bb
+    from app.services import bot_money as bm
+    from app.services import bot_portfolio as bp
+    for wait in (bb._WAITING, bb._WAITING_BANK, bp._WAITING_SPLIT, bm._WAITING_BALANCE):
+        wait.clear()
+
+
 async def _handle_callback(cb: dict) -> None:
     chat_id = cb.get("message", {}).get("chat", {}).get("id")
     message_id = cb.get("message", {}).get("message_id")
@@ -477,6 +486,37 @@ async def _handle_callback(cb: dict) -> None:
         return
     await answer_callback_query(cb_id or "")
 
+    if data.startswith("ga:"):  # add an expense with buttons
+        from app.services import bot_add as ba
+        _forget_waits()
+        text_, kb = ba.answer(data, (chat_id, message_id))
+        if data == "ga:i":
+            await send_message(chat_id, text_, reply_markup=kb)
+        else:
+            await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
+        return
+    if data.startswith("dp:"):  # typed by hand and brought by the bank
+        from app.services import bot_banks as bb
+        text_, kb = bb.answer_duplicate(data)
+        await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
+        return
+    if data.startswith("ms:"):  # /month: views and months in the same card
+        from app.services import bot_month
+        _, period, view = data.split(":")
+        if view == "f":
+            await _send_report(chat_id, f"{period[4:]}/{period[:4]}")
+        else:
+            text_, kb = bot_month.view(data)
+            await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
+        return
+    if data.startswith("di:"):
+        await _money_cmd(chat_id, f"/{data[3:]}", "")
+        return
+    if data.startswith("ac:"):  # confirm a balance
+        from app.services import bot_money as bm
+        text_, kb = bm.answer(data)
+        await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
+        return
     if data.startswith("m:"):
         action = data[2:]
         if action == "summary":
@@ -498,6 +538,10 @@ async def _handle_callback(cb: dict) -> None:
             await _send_report(chat_id, "")
         elif action == "detailed":
             await _send_detailed(chat_id, "")
+        elif action == "web":
+            from app.services import bot_money as bm
+            text_, kb = bm.web_txt()
+            await send_message(chat_id, text_, reply_markup=kb)
         elif f"/{action}" in _PORTFOLIO_CMDS:
             await _portfolio_cmd(chat_id, f"/{action}", "")
         elif f"/{action}" in _MENU_BANK:
@@ -526,6 +570,14 @@ async def _handle_callback(cb: dict) -> None:
             await send_message(chat_id, bp.split_txt(""))
         elif action == "help":
             await send_message(chat_id, bp.HELP_STATEMENT)
+        return
+    if data.startswith("tr:"):  # Trade Republic cash movements
+        from app.services import bot_banks as bb
+        from app.services import bot_portfolio as bp
+        text_, kb, go_on = bp.answer_tr_move(data)
+        if go_on:
+            text_, kb = bb.next_pending(previous=text_)
+        await edit_message_text(chat_id, message_id, text_, reply_markup=kb)
         return
     if data.startswith("cp:"):  # pending contribution assignment
         from app.services import bot_banks as bb
@@ -624,6 +676,23 @@ async def _handle_callback(cb: dict) -> None:
         return
 
 
+# --- Visible commands (bot_money.py, bot_month.py) ---
+async def _money_cmd(chat_id, cmd: str, arg: str) -> None:
+    from app.services import bot_money as bm
+    if cmd == "/month":
+        from app.services import bot_month
+        y, m = _parse_period(arg)
+        text, kb = bot_month.card(y, m) if m else (_summary(y, None), None)
+        await send_message(chat_id, text, reply_markup=kb)
+    elif cmd == "/update":
+        text, kb = bm.card()
+        await send_message(chat_id, text, reply_markup=kb)
+    elif cmd == "/settings":
+        await send_message(chat_id, "⚙️ <b>Settings</b>", reply_markup=bm.settings_kb())
+    else:
+        await send_message(chat_id, bm.money_txt(), reply_markup=bm.money_kb())
+
+
 # --- Portfolio commands (bot_portfolio.py) ---
 _PORTFOLIO_CMDS = {"/portfolio", "/returns", "/split", "/adjust"}
 
@@ -668,10 +737,13 @@ async def _banks_cmd(chat_id, cmd: str, arg: str) -> None:
     elif cmd == "/subscriptions":
         await send_message(chat_id, bb.subscriptions_txt())
     elif cmd == "/pending":
+        from app.services import bot_portfolio as bp
+        bp._WAITING_SPLIT.clear()
         bb._SKIPPED.clear()
         bb._WAITING.clear()
         bb._SESSION["done"] = 0
         bb.reopen_negatives_bot()
+        bb.resolve_atms_bot()
         text, kb = bb.next_pending()
         await send_message(chat_id, text, reply_markup=kb)
     elif cmd == "/budget":
@@ -725,7 +797,15 @@ async def _banks_cmd(chat_id, cmd: str, arg: str) -> None:
             finally:
                 db.close()
         r = await asyncio.to_thread(_run)
-        await send_message(chat_id, bb.sync_text(r, force=True))
+        text = bb.sync_text(r, force=True)
+        if text and await send_message(chat_id, text) is not False and r.get("expiring"):
+            def _mark():
+                db = SessionLocal()
+                try:
+                    bb.mark_expiry_notified(db, r["expiring"])
+                finally:
+                    db.close()
+            await asyncio.to_thread(_mark)
 
 
 # --- Command implementations (sync DB calls inside async funcs; they are quick) ---
@@ -733,6 +813,7 @@ def _summary(year: int, month: int | None) -> str:
     from app.services.aggregation import (
         build_dashboard,
         invested_in_period,
+        investment_note,
         period_totals,
     )
     db = SessionLocal()
@@ -748,7 +829,7 @@ def _summary(year: int, month: int | None) -> str:
     finally:
         db.close()
     period = f"{MONTHS[month]} {year}" if month else str(year)
-    note = f"\nℹ Of which {money(invested)} was invested" if invested > 0 else ""
+    note = investment_note(income - expense, invested)
     return (
         f"📊 <b>Summary {period}</b>\n"
         f"Income: {money(income)}\n"
@@ -809,19 +890,20 @@ def _banks_txt() -> str:
 def _bank_set(arg: str) -> str:
     """Create or update an account: '/bank &lt;name&gt; &lt;balance&gt;'."""
     from app.models import BankAccount
-    from app.services.aggregation import snapshot_today
+    from app.services.aggregation import INVESTMENT_KIND, snapshot_today
+    from app.services.amounts import read_amount
     parts = (arg or "").rsplit(" ", 1)
     if len(parts) != 2 or not parts[0].strip():
         return "Usage: <code>/bank Savings 1500</code>"
     name = parts[0].strip()
-    try:
-        balance = Decimal(parts[1].strip().replace(",", "."))
-    except Exception:
+    balance = read_amount(parts[1])
+    if balance is None:
         return "That balance is not a number. Example: <code>/bank Cash 200</code>"
     db = SessionLocal()
     try:
         account = db.scalar(
-            select(BankAccount).where(func.lower(BankAccount.name) == name.lower())
+            select(BankAccount).where(func.lower(BankAccount.name) == name.lower(),
+                                      BankAccount.kind != INVESTMENT_KIND)
         )
         if account is None:
             account = BankAccount(name=name, kind="account", balance=balance)
@@ -829,21 +911,23 @@ def _bank_set(arg: str) -> str:
             verb = "Created"
         else:
             account.balance = balance
-            account.updated_at = datetime.now(timezone.utc)
+            account.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
             verb = "Updated"
         db.commit()
         snapshot_today(db)
-        total = db.scalar(select(func.sum(BankAccount.balance))) or Decimal("0")
+        total = db.scalar(select(func.sum(BankAccount.balance)).where(
+            BankAccount.kind != INVESTMENT_KIND)) or Decimal("0")
     finally:
         db.close()
     return f"✅ {verb} <b>{name}</b>: {money(balance)}\n🏦 Total in banks: {money(total)}"
 
 
 def _expenses_txt(year: int, month: int | None) -> str:
-    from app.services.aggregation import build_dashboard
+    from app.services.aggregation import build_dashboard, invested_in_period
     db = SessionLocal()
     try:
         cats = build_dashboard(db, year, month)["charts"]["categories"]
+        invested = invested_in_period(db, year, month)
     finally:
         db.close()
     period = f"{MONTHS[month]} {year}" if month else str(year)
@@ -855,6 +939,7 @@ def _expenses_txt(year: int, month: int | None) -> str:
     )
     total = sum(cats["data"])
     return (f"🧾 <b>Expenses by category · {period}</b>\n{rows}\n\n<b>Total: {money(total)}</b>"
+            + (f"\n📈 Apart from that, {money(invested)} invested" if invested > 0 else "")
             + bb.negatives_notice(year, month))
 
 
@@ -876,7 +961,7 @@ def _cashflow_txt(year: int) -> str:
 
 
 def _savings_txt(year: int, month: int | None) -> str:
-    from app.services.aggregation import invested_in_period, period_totals
+    from app.services.aggregation import invested_in_period, investment_note, period_totals
     db = SessionLocal()
     try:
         expense, income = period_totals(db, year, month)
@@ -886,7 +971,7 @@ def _savings_txt(year: int, month: int | None) -> str:
     period = f"{MONTHS[month]} {year}" if month else str(year)
     saved = income - expense
     icon = "🟢" if saved >= 0 else "🔴"
-    note = f"\nℹ Of which {money(invested)} was invested" if invested > 0 else ""
+    note = investment_note(saved, invested)
     return (f"{icon} <b>Saved in {period}</b>: {money(saved)}\n"
             f"Income {money(income)} − Expenses {money(expense)}{note}")
 
@@ -934,22 +1019,50 @@ async def _send_detailed(chat_id, arg: str) -> None:
 
 
 # --- Adding entries, with confirmation ---
+def _pasted_period(parsed, today: date) -> tuple[int, int]:
+    """(year, month) of pasted entries. "December" pasted in January is last year's."""
+    month = parsed.month or today.month
+    if parsed.year:
+        return parsed.year, month
+    last_year = parsed.month and ((today.month == 1 and month > 1)
+                                  or (today.month == 2 and month >= 11))
+    return today.year - 1 if last_year else today.year, month
+
+
+def _known_categories(parsed) -> None:
+    """"groceries" -> your "Groceries": a capital or an accent must not create another one."""
+    from app.services.bank_sync import BASE_CATEGORIES, existing_categories, norm
+    db = SessionLocal()
+    try:
+        names = {norm(n): n for n in [c[0] for c in BASE_CATEGORIES] + existing_categories(db)}
+    finally:
+        db.close()
+    for it in parsed.items:
+        it.category = names.get(norm(it.category), it.category)
+
+
 async def _preview_entries(chat_id, text: str) -> None:
-    parsed = parse_text(text)
+    import re
+    single = re.fullmatch(r"([^\d:\n]*[^\W\d_][^\d:\n]*?)\s+(\d[\d.,]*)\s*€?", text)
+    parsed = parse_text(f"{single[1]}: {single[2]}" if single else text)  # "Haircut 10"
+    _known_categories(parsed)
     if not parsed.items:
-        await send_message(chat_id, "No entries found. Format: <code>Category: 12+3</code>\n/help")
+        await send_message(chat_id, "No entries found. Type the amount, e.g. <code>10</code>, and pick "
+                           "the category.\n/help")
         return
     token = secrets.token_urlsafe(6)
     _PENDING[token] = (chat_id, parsed)
     while len(_PENDING) > _MAX_PENDING:
         _PENDING.popitem(last=False)  # drop the oldest
 
-    month = parsed.month or date.today().month
+    today = _today()
+    year, month = _pasted_period(parsed, today)
+    label = f"{MONTHS[month]} {year}" if year != today.year else MONTHS[month]
     lines = "\n".join(
         f"• {it.category}: {money(it.amount)} ({it.kind})" for it in parsed.items
     )
     warn = f"\n⚠ {len(parsed.ignored)} lines skipped." if parsed.ignored else ""
-    body = (f"👀 <b>About to add {len(parsed.items)} entries to {MONTHS[month]}</b>:\n"
+    body = (f"👀 <b>About to add {len(parsed.items)} entries to {label}</b>:\n"
             f"{lines}{warn}\n\nConfirm?")
     await send_message(chat_id, body, reply_markup=_kb([
         [("✅ Confirm", f"c:ok:{token}"), ("❌ Cancel", f"c:no:{token}")]
@@ -959,33 +1072,48 @@ async def _preview_entries(chat_id, text: str) -> None:
 def _insert_entries(parsed) -> str:
     """Insert the confirmed entries and return the summary (sync)."""
     from app.models import Transaction
-    today = date.today()
-    month = parsed.month or today.month
+    from app.services.bank_sync import move_cash
+    from app.services.bot_add import cash_total
+    today = _today()
+    year, month = _pasted_period(parsed, today)
+    label = f"{MONTHS[month]} {year}" if year != today.year else MONTHS[month]
+    current = (year, month) == (today.year, today.month)
+    rows = []
     db = SessionLocal()
     total_e = total_i = 0.0
     try:
         for it in parsed.items:
             # Current month: today's date (it lines up with the bank movements in
             # /pace and the comparisons). Another month: day 1, as always.
-            day = today if month == today.month else date(today.year, month, 1)
-            db.add(Transaction(
-                date=day, year=today.year, month=month,
+            day = today if current else date(year, month, 1)
+            rows.append(Transaction(
+                date=day, year=year, month=month,
                 category=it.category, kind=it.kind, amount=it.amount,
-                note="telegram",
+                note="telegram:0",  # it has not moved any cash yet
             ))
             if it.kind == "expense":
                 total_e += float(it.amount)
             else:
                 total_i += float(it.amount)
+        wallet = None
+        if current:  # what you type by hand is paid in cash
+            net = sum((it.amount if it.kind == "income" else -it.amount) for it in parsed.items)
+            before = cash_total(db)
+            wallet = move_cash(db, net)
+            if wallet and wallet.balance - before == net:
+                for r in rows:
+                    r.note = "telegram"
+        db.add_all(rows)
         db.commit()
+        left = f"\n💶 You have {money(wallet.balance)} left in cash" if wallet else ""
     finally:
         db.close()
     lines = "\n".join(
         f"• {it.category}: {money(it.amount)} ({it.kind})" for it in parsed.items
     )
     return (
-        f"✅ Added {len(parsed.items)} entries to {MONTHS[month]}:\n{lines}\n\n"
-        f"Expenses +{money(total_e)} · Income +{money(total_i)}"
+        f"✅ Added {len(parsed.items)} entries to {label}:\n{lines}\n\n"
+        f"Expenses +{money(total_e)} · Income +{money(total_i)}{left}"
     )
 
 
@@ -1006,19 +1134,28 @@ def daily_sync_notice() -> dict:
     db = SessionLocal()
     try:
         r = bb.run_sync(db)
+        text = bb.sync_text(r)
+        sent = False
+        if text and settings.telegram_enabled:
+            for chat_id in settings.allowed_chat_ids:
+                sent = send_message_sync(chat_id, text) is not False or sent
+        if sent and r.get("expiring"):
+            bb.mark_expiry_notified(db, r["expiring"])
     finally:
         db.close()
-    text = bb.sync_text(r)
-    if text and settings.telegram_enabled:
-        for chat_id in settings.allowed_chat_ids:
-            send_message_sync(chat_id, text)
+    if _today().day == 1 and settings.telegram_enabled:  # after the sync: fresh figures
+        from app.services import bot_money as bm
+        text, kb = bm.card(previous="📅 <b>Monthly review of balances</b>")
+        if kb:
+            for chat_id in settings.allowed_chat_ids:
+                send_message_sync(chat_id, text, kb)
     return r
 
 
 def month_end_reminder() -> None:
     if not settings.telegram_enabled:
         return
-    today = date.today()
+    today = _today()
     from app.services import bot_banks as bb
     db = SessionLocal()
     try:
@@ -1027,6 +1164,7 @@ def month_end_reminder() -> None:
                 try:
                     bb.run_sync(db, force=True)  # so the close includes today's movements
                 except Exception as exc:
+                    db.rollback()
                     log.warning("sync before the close failed: %s", exc)
             text, img = bb.month_end_summary(db, today)
             for chat_id in settings.allowed_chat_ids:

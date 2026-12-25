@@ -104,8 +104,12 @@ is reported in plain words and retried the next day.
 `INVESTMENT_BANKS` (comma list, default `trade republic,myinvestor`) names the
 platforms you only use to invest. Money you send to them from a spending account
 is stored as an "Investment" expense (your existing name for it if you have one),
-not as a transfer. Their own movements (ETF buys, savings plans) are ignored: only
-their cash balance is read. Pending rows from those accounts are retired. Set it
+not as a transfer. Their own movements (ETF buys, savings plans) are not expenses:
+only their cash balance is read. Trade Republic is the exception: its card purchases
+are normal expenses, and its internal movements feed the portfolio. The bank gives
+only amount and date for those, so small money in is recorded as a dividend (interest
+on day 1) and money out as a buy of the asset of your last three buys; anything not
+clear is asked in `/pending`. Pending rows from those accounts are retired. Set it
 empty if you do not want this.
 
 Investment platforms are tracked as invested capital, not valued positions: each

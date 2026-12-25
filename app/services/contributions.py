@@ -13,12 +13,13 @@ Three ways to contribute, all adding to the same `invested`:
 from __future__ import annotations
 
 import logging
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Investment
+from app.models import Investment, InvestmentEvent
 from app.services.pnl import total_profit
 from app.services.prices import refresh_position
 
@@ -50,18 +51,26 @@ def contribute(db: Session, inv: Investment, amount: Decimal,
         )
 
 
-def apply_monthly_contributions(db: Session) -> int:
+def apply_monthly_contributions(db: Session, today: date | None = None) -> int:
     """Apply the monthly contribution of every position that has one.
 
-    Meant to run on the 1st of each month. Returns how many were applied.
+    Meant to run on the 1st of each month; once per position and month, even if the job
+    runs again (InvestmentEvent `dca:<id>:<yyyy-mm>`). Returns how many were applied.
     """
+    today = today or date.today()
     positions = db.scalars(
         select(Investment).where(Investment.monthly_contribution > 0)
     ).all()
     applied = 0
     for inv in positions:
+        key = f"dca:{inv.id}:{today:%Y-%m}"
+        if db.scalar(select(InvestmentEvent.id).where(InvestmentEvent.key == key)):
+            continue
         try:
             contribute(db, inv, inv.monthly_contribution)
+            db.add(InvestmentEvent(
+                broker=inv.broker, date=today, kind="dca", isin=inv.isin, name=inv.asset,
+                amount=Decimal(inv.monthly_contribution), origin="dca", key=key))
             applied += 1
         except Exception as exc:  # one bad position must not abort the batch
             log.warning("monthly contribution failed on %s: %s", inv.asset, exc)

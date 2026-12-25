@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import Base
+from app.redact import redact
 
 log = logging.getLogger("backup")
 
@@ -107,7 +108,7 @@ def backup_to_telegram(db: Session) -> dict:
             delivered += 1
         except Exception as exc:
             log.warning("backup not delivered to %s: %s", chat_id, exc)
-            failures.append(str(exc)[:120])
+            failures.append(redact(str(exc))[:120])
 
     return {"sent": delivered > 0, "targets": delivered, "failures": failures,
             "bytes": len(content), "summary": summary(data)}

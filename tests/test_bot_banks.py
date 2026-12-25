@@ -86,7 +86,7 @@ def test_pending_categorises_and_learns(captured):
     _run(bot.handle_update(_cb(_button(captured, "🍽 Restaurants"))))
     final = _last(captured)[0]
     assert "and 1 more" in final and "All categorised" in final
-    assert "Expenses by category" in final  # the month's breakdown at the end
+    assert "You have spent" in final and "Expenses by category" not in final
     assert len(captured["msgs"]) == 1  # everything in the same card
     s = S()
     assert {s.get(Transaction, i).category for i in (a, b)} == {"Restaurants"}
@@ -266,8 +266,11 @@ def test_menu_shows_bank_section_only_in_bank_mode(captured, monkeypatch):
     monkeypatch.setattr(settings, "eb_app_id", "", raising=False)
     _run(bot.handle_update(_msg("/menu")))
     kb = captured["msgs"][-1][2]
+    assert [b["text"] for row in kb["keyboard"] for b in row] == list(bot.SHORTCUTS)
+    _run(bot.handle_update(_msg("/settings")))
+    kb = captured["msgs"][-1][2]
     texts = [b["text"] for row in kb["inline_keyboard"] for b in row]
-    assert "➕ Connect bank" not in texts and "📊 Summary" in texts
+    assert "➕ Connect bank" not in texts and "🎯 Budgets" in texts
 
     monkeypatch.setattr(settings, "eb_app_id", "app", raising=False)
     monkeypatch.setattr(settings, "eb_private_key", "key", raising=False)
@@ -275,9 +278,10 @@ def test_menu_shows_bank_section_only_in_bank_mode(captured, monkeypatch):
     S = sessionmaker(bind=captured["engine"])
     _tx(S, category="Uncategorized", review=True)
     _run(bot.handle_update(_msg("/menu")))
+    assert "1 to review" in captured["msgs"][-1][1]
+    _run(bot.handle_update(_msg("/settings")))
     kb = captured["msgs"][-1][2]
-    texts = [b["text"] for row in kb["inline_keyboard"] for b in row]
-    assert "🏷 Pending (1)" in texts and "➕ Connect bank" in texts
+    assert "➕ Connect bank" in [b["text"] for row in kb["inline_keyboard"] for b in row]
 
     _run(bot.handle_update(_msg("/connect")))
     kb = captured["msgs"][-1][2]
@@ -579,8 +583,9 @@ def test_mirror_pair_salary_moved_to_another_bank(captured):
 
 def test_dismissed_pair_is_not_asked_again(captured):
     S = sessionmaker(bind=captured["engine"])
-    _tx(S, category="Groceries", merchant="LIDL", account="imagin", amount=Decimal("20"))
-    _tx(S, category="Bizum received", kind="income", merchant="Bizum", account="Revolut",
+    _tx(S, category="Uncategorized", review=True, merchant="CHARGE A", account="imagin",
+        amount=Decimal("20"))
+    _tx(S, category="Uncategorized", review=True, kind="income", merchant="CREDIT B", account="Revolut",
         amount=Decimal("20"))
     _run(bot.handle_update(_msg("/pending")))
     _run(bot.handle_update(_cb(_button(captured, "❌ No, they are different"))))
@@ -778,3 +783,39 @@ def test_prepaid_previous_cycle_with_fixed_total(captured):
     _run(bot.handle_update(_msg(f"/prepaid spotify2025 12 {start:%m/%Y} Subscriptions 210")))
     assert "Marked 0 Bizum" in captured["msgs"][-1][1]
     assert round(period_totals(S(), today.year, today.month)[0], 2) == 3.49   # 20.99 - 17.50
+
+
+def test_balance_command_skips_the_investment_account(captured):
+    from app.models import BankAccount
+    S = sessionmaker(bind=captured["engine"])
+    s = S()
+    s.add(BankAccount(name="Trade Republic", kind="investment", balance=Decimal("3000")))
+    s.add(BankAccount(name="Trade Republic", kind="account", balance=Decimal("100")))
+    s.commit()
+    s.close()
+    _run(bot.handle_update(_msg("/balance Trade Republic 500")))
+    assert {(a.kind, a.balance) for a in S().scalars(select(BankAccount))} == {
+        ("investment", Decimal("3000")), ("account", Decimal("500"))}
+
+
+def test_expiry_is_marked_only_after_a_real_delivery(app_client, monkeypatch):
+    c, Session, sent, _ = app_client
+    s = Session()
+    s.add(BankLink(bank="Revolut", session_id="s", uid="u1", identification_hash="h_exp",
+                   valid_until=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=3)))
+    s.commit()
+    monkeypatch.setattr(bot, "send_message_sync", lambda *a: False)
+    assert c.post("/tasks/banksync", headers={"X-Tasks-Token": "secret"}).status_code == 200
+    assert Session().scalar(select(BankLink)).expiry_notified is False
+    monkeypatch.setattr(bot, "send_message_sync", lambda cid, t, *a: sent.append(t) or True)
+    assert c.post("/tasks/banksync", headers={"X-Tasks-Token": "secret"}).status_code == 200
+    assert any("Revolut" in t for t in sent)
+    assert Session().scalar(select(BankLink)).expiry_notified is True
+
+
+def test_month_end_summary_keeps_investing_apart(captured):
+    S = sessionmaker(bind=captured["engine"])
+    _tx(S, category="Investment", amount=Decimal("400"))
+    _tx(S, category="Groceries", amount=Decimal("100"))
+    text, _ = bot_banks.month_end_summary(S(), date.today())
+    assert "400.00 € invested" in text and "Expenses: 100.00" in text

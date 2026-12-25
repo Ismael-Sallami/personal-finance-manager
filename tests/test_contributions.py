@@ -85,3 +85,15 @@ def test_apply_monthly_contributions(db):
     db.refresh(b)
     assert a.invested == Decimal("600")  # +100
     assert b.invested == Decimal("500")  # untouched
+
+
+def test_monthly_contribution_runs_once_per_month(db):
+    from datetime import date
+    a = _inv(asset="With DCA", invested=Decimal("500"), current_value=Decimal("500"),
+             monthly_contribution=Decimal("100"))
+    db.add(a)
+    db.commit()
+    runs = [contributions.apply_monthly_contributions(db, today=d) for d in (
+        date(2026, 11, 1), date(2026, 11, 1), date(2026, 11, 15), date(2026, 12, 1))]
+    db.refresh(a)
+    assert runs == [1, 0, 0, 1] and a.invested == Decimal("700")

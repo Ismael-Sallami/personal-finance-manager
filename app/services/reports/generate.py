@@ -10,15 +10,18 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import BankAccount, Transaction
 from app.services.aggregation import (
+    INVESTMENT_KIND,
     _f,
     build_dashboard,
     cashflow_in_range,
+    consumption,
     expense_categories_in_range,
     income_categories_in_range,
     invested_capital,
     invested_in_period,
     invested_in_range,
     latest_investments,
+    monthly_flow,
     period_totals,
     range_totals,
 )
@@ -29,7 +32,7 @@ from app.services.reports.pdf import MONTHS
 
 
 def _expense_categories(db: Session, year: int, month: int | None) -> list[tuple]:
-    cond = [Transaction.year == year, Transaction.kind == "expense"]
+    cond = [Transaction.year == year, *consumption()]
     if month:
         cond.append(Transaction.month == month)
     rows = db.execute(
@@ -46,14 +49,14 @@ def _prev_month(y: int, m: int) -> tuple[int, int]:
 
 def _month_consumption(db: Session, y: int, m: int) -> float:
     return float(db.scalar(select(func.sum(Transaction.amount)).where(
-        Transaction.year == y, Transaction.month == m, *insights._consumption())) or 0)
+        Transaction.year == y, Transaction.month == m, *consumption())) or 0)
 
 
 def _daily_cumulative(db: Session, y: int, m: int, until: int) -> list[float]:
     """Cumulative spending per day (bank entries only, they have a real date)."""
     rows = db.execute(
         select(Transaction.date, func.sum(Transaction.amount)).where(
-            Transaction.year == y, Transaction.month == m, Transaction.kind == "expense",
+            Transaction.year == y, Transaction.month == m, *consumption(),
             Transaction.origin == "bank").group_by(Transaction.date)).all()
     by_day = {d.day: float(v or 0) for d, v in rows}
     out, acc = [], 0.0
@@ -112,19 +115,7 @@ def monthly_pdf(db: Session, year: int, month: int) -> bytes:
 
 
 def yearly_pdf(db: Session, year: int) -> bytes:
-    rows = db.execute(
-        select(Transaction.month, Transaction.kind, func.sum(Transaction.amount))
-        .where(Transaction.year == year)
-        .where(Transaction.kind.in_(("expense", "income")))
-        .group_by(Transaction.month, Transaction.kind)
-    ).all()
-    income = [0.0] * 12
-    expenses = [0.0] * 12
-    for m, kind, total in rows:
-        if kind == "income":
-            income[m - 1] = float(total or 0)
-        elif kind == "expense":  # transfers are neither
-            expenses[m - 1] = float(total or 0)
+    expenses, income = monthly_flow(db, year)
     return pdf.yearly_pdf(
         settings.report_owner, year, income, expenses,
         _expense_categories(db, year, None), invested_in_period(db, year, None))
@@ -149,7 +140,8 @@ def detailed_pdf(db: Session, y1: int, m1: int, y2: int, m2: int, label: str) ->
     ]
     banks = [
         (b.name, _f(b.balance))
-        for b in db.scalars(select(BankAccount).order_by(BankAccount.balance.desc())).all()
+        for b in db.scalars(select(BankAccount).where(
+            BankAccount.kind != INVESTMENT_KIND).order_by(BankAccount.balance.desc())).all()
     ]
     expenses_cat = expense_categories_in_range(db, y1, m1, y2, m2)
     income_cat = income_categories_in_range(db, y1, m1, y2, m2)

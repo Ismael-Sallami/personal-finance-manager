@@ -1,0 +1,41 @@
+:root {
+  --page: var(--tg-theme-secondary-bg-color, #f1f3f4);
+  --card: var(--tg-theme-bg-color, #ffffff);
+  --ink: var(--tg-theme-text-color, #17212b);
+  --soft: var(--tg-theme-hint-color, #6b7780);
+}
+* { box-sizing: border-box; margin: 0; }
+body {
+  background: var(--page); color: var(--ink);
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+}
+main { max-width: 480px; margin: 0 auto; }
+.head { padding: 0 4px 20px; }
+.head h1 { font-size: 15px; font-weight: 500; color: var(--soft); }
+.total { font-size: 38px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+.total, .amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar { display: flex; gap: 2px; height: 10px; margin-top: 14px; }
+.bar span { min-width: 4px; border-radius: 3px; }
+.group { background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+.line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.group h2 { font-size: 16px; font-weight: 600; }
+.group h2::before {
+  content: ""; display: inline-block; width: 10px; height: 10px;
+  border-radius: 3px; margin-right: 8px; background: var(--color);
+}
+.group .line:first-child .amount { font-weight: 700; }
+.row { padding-top: 10px; }
+.name { overflow-wrap: anywhere; }
+.status { font-size: 13px; color: var(--soft); }
+.bar .banks, .group.banks { --color: #2a78d6; }
+.bar .savings, .group.savings { --color: #1baf7a; }
+.bar .investments, .group.investments { --color: #eda100; }
+.bar .cash, .group.cash { --color: #8a63d2; }
+.bar span { background: var(--color); }
+.notice { text-align: center; color: var(--soft); padding: 48px 16px; }
+.group.month { --color: #e0607e; margin-top: 20px; }
+.right { text-align: right; }
+.month h3 { font-size: 13px; font-weight: 600; color: var(--soft); margin-top: 18px; }
+.track { height: 4px; border-radius: 2px; margin-top: 4px; background: var(--page); }
+.track span { display: block; height: 100%; border-radius: 2px; background: var(--color); }

@@ -1,5 +1,5 @@
 """Login and logout routes."""
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -64,6 +64,8 @@ def login_submit(
 
 
 @router.post("/logout")
-def logout(request: Request):
+def logout(request: Request, csrf_token: str = Form("")):
+    if not validate_csrf(request, csrf_token):
+        return Response("Invalid CSRF token.", status_code=403)
     logout_user(request)
     return RedirectResponse("/login", status_code=303)

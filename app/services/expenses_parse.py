@@ -25,6 +25,8 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
+from app.services.amounts import read_amount
+
 MONTHS_MAP = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
     "july": 7, "august": 8, "september": 9, "october": 10, "november": 11,
@@ -60,9 +62,11 @@ def safe_eval(expr: str) -> Decimal:
     if len(raw) > MAX_EXPR_LEN:
         raise ExprError("expression too long")
 
-    # Accept a comma as decimal separator: "8,53" -> "8.53". This format has no
-    # thousands separator, so every comma is decimal.
-    norm = raw.replace(",", ".")
+    # Normalise each number of the expression: "8,53" -> "8.53", "1,500.50" -> "1500.50".
+    def number(m):
+        value = read_amount(m[0])
+        return m[0].replace(",", ".") if value is None else f"{value:f}"
+    norm = re.sub(r"\d[\d.,]*", number, raw)
     if not _EXPR_ALLOWED.match(norm):
         raise ExprError(f"character not allowed in: {raw!r}")
 
@@ -112,6 +116,7 @@ class ParsedExpenses:
     month: int | None
     items: list[ParsedItem]
     ignored: list[str] = field(default_factory=list)
+    year: int | None = None
 
 
 def _month_from_title(title: str) -> int | None:
@@ -120,6 +125,11 @@ def _month_from_title(title: str) -> int | None:
         if clean.startswith(name):
             return num
     return None
+
+
+def _year_from_title(title: str) -> int | None:
+    m = re.search(r"\b(20\d{2})\b", title)
+    return int(m.group(1)) if m else None
 
 
 def _clean_line(line: str) -> str:
@@ -171,7 +181,7 @@ def parse_text(text: str, default_kind: str = "expense") -> ParsedExpenses:
     lines = list((text or "").splitlines())
     # Look for a month title in the first non-empty line.
     title = ""
-    month = None
+    month = year = None
     start = 0
     for idx, line in enumerate(lines):
         cl = _clean_line(line)
@@ -179,7 +189,7 @@ def parse_text(text: str, default_kind: str = "expense") -> ParsedExpenses:
             continue
         m = _month_from_title(cl)
         if m and ":" not in cl:
-            title, month, start = cl, m, idx + 1
+            title, month, year, start = cl, m, _year_from_title(cl), idx + 1
         break
 
     items: list[ParsedItem] = []
@@ -194,4 +204,5 @@ def parse_text(text: str, default_kind: str = "expense") -> ParsedExpenses:
         else:
             ignored.append(cl)
 
-    return ParsedExpenses(title=title, month=month, items=items, ignored=ignored)
+    return ParsedExpenses(title=title, month=month, items=items, ignored=ignored,
+                          year=year)

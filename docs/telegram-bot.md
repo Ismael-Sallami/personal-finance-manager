@@ -12,24 +12,38 @@ The Telegram bot runs over standard HTTP webhooks (`POST /tg/webhook`) using `ht
     python -c "import secrets; print(secrets.token_hex(16))"
     ```
 
-On every boot, `app/main.py` calls `setup_webhook()` (with `secret_token`) and `setup_commands()` so typing `/` in Telegram shows autocomplete for all 32 commands.
+On every boot, `app/main.py` calls `setup_webhook()` (with `secret_token`) and `setup_commands()` so typing `/` in Telegram suggests the five visible commands. It also adds a **My money** button next to the text box.
+
+With an empty `TELEGRAM_CHAT_ID` the bot answers nothing but your `chat_id`: no command works until the allowlist is set.
 
 ---
 
 ## Command reference
 
-Every command registered in `COMMANDS` (`app/services/bot.py`):
+Five commands are suggested by Telegram (`COMMANDS` in `app/services/bot.py`); everything else is one tap away from them, or from the buttons fixed under the text box.
+
+| Command | What it does |
+|---|---|
+| `/menu` | Total, month so far, what is pending, and the fixed buttons (`/start` too). |
+| `/money` | All your money grouped: banks, savings, investments and cash, with the date of each figure. |
+| `/month` or `/month 03/2026` | Income, expenses, savings, pace and top categories. Buttons to browse months and open the detail, the entries or the PDF. |
+| `/pending` | Wizard for everything that needs your answer. |
+| `/settings` | Budgets, subscriptions, categories, banks, contribution split, detailed PDF and website. |
+
+Not suggested, but useful: `/add` (expense with buttons), `/update` (confirm balances) and `/web` (the website, and how to turn it into a phone icon).
+
+### Older commands
+
+They are no longer suggested, but they all still work when typed:
 
 | Command | Arguments / Example | Description |
 |---|---|---|
-| `/menu` | `/menu` | Opens the inline button menu (`/start` also opens it). Shows bank buttons when bank sync is enabled. |
 | `/summary` | `/summary` or `/summary 03/2026` | Income, expenses, savings, current pace (for the current month), and net worth breakdown. |
 | `/pace` | `/pace` | Consumption spent so far this month, end-of-month projection, 3-month average comparison, and top category deltas vs last month on the same day. |
 | `/expenses` | `/expenses` or `/expenses 03/2026` | Expenses grouped by category (plus a warning if any category ended negative from refunds). |
 | `/income` | `/income` or `/income 2026` | Income grouped by category for a month or full year. |
 | `/merchants` | `/merchants` or `/merchants 03/2026` | Top 10 merchants by consumption spend for the period. |
 | `/subscriptions` | `/subscriptions` | Detected recurring monthly charges (3+ charges spaced 25–35 days apart) with monthly and yearly totals, flagging price increases. |
-| `/pending` | `/pending` | Interactive wizard to resolve advance Bizum matches, mirror transfer pairs, unknown IBAN destinations, and uncategorised movements. |
 | `/categories` | `/categories` | Lists your active expense/income categories (count and month spend) plus built-in base categories created automatically on match. |
 | `/move` | `/move` or `/move amazon` | Paginated list of classified entries to reassign their category, mark as transfer, or send back to `/pending` (updates the learned rule). |
 | `/breakdown` | `/breakdown` or `/breakdown 03/2026 Groceries` | Itemised transaction list for a period and optional category/merchant filter, or an interactive category picker when no filter is given. |
@@ -59,17 +73,25 @@ Every command registered in `COMMANDS` (`app/services/bot.py`):
 
 ## Interactive workflows
 
-### Inline menu (`/menu`)
+### Adding an entry
 
-`/menu` renders an inline keyboard grouped by **This month** (`Summary`, `Pace`, `Net`), **Breakdown** (`Expenses`, `Income`, `Breakdown`, `Merchants`, `Categories`), **Planning** (`Subscriptions`, `Budgets`), **Portfolio** (`Portfolio`, `Returns`), **Wealth** (`Net worth`, `Balances`, `Cashflow`), **Bank sync** (only visible when bank mode is active: `Pending (N)`, `Move`, `Sync`, `Connections`, `Connect bank`), and **Reports** (`PDF report`, `Detailed PDF`).
+Type just the amount (`10`, `4.60`) and tap the category; the ones you use most come first. The card then lets you undo it or say it was yesterday. `Haircut 10` and pasted lines (`- Groceries: 15-1+3`) also work, with a **Confirm / Cancel** preview. A title such as `December 2025` files the lines under that month.
 
-### Free-text expense logging
+Amounts accept both styles: `1,500.50`, `1.500,50`, `1,500` and `1.500` (fifteen hundred: money has no third decimal). Something unreadable is reported, never saved as zero.
 
-Sending plain text without a leading `/` is parsed as expense/income lines (for example `Groceries: 15-1+3`). The bot responds with a **Confirm / Cancel** card before writing anything to the database.
+If you have an account of kind `cash`, what you type comes out of it. In bank mode, ATM withdrawals are transfers that go into it.
+
+### Balances no bank can read
+
+Savings pots, cash and the total of each investment platform are confirmed with `/update`: one card per balance, **Yes / Type another / Leave it**. For a platform you give a single total, the one its app shows (cash included); positions are not touched and the daily estimate continues from there. In bank mode the review also arrives on day 1 of each month; in manual mode run `/update` when you like.
+
+### "My money" screen (Mini App)
+
+With an `https` `PUBLIC_BASE_URL`, `/money` offers a full-screen view inside Telegram, served at `/app`. It is read-only and has no login: every request carries the data signed by Telegram, which is verified against the bot token, must be less than an hour old and must belong to a chat in `TELEGRAM_CHAT_ID`.
 
 ### The `/pending` wizard
 
-When bank sync imports movements that do not match a base category or learned rule, `/pending` walks you through a priority queue in a single self-updating card:
+When bank sync imports movements that do not match a base category or learned rule, `/pending` walks you through a priority queue in a single self-updating card. Before the steps below it asks about entries typed by hand that the bank also brought (*"Is it the same one?"*, nothing is deleted without your answer) and Trade Republic cash movements it could not classify on its own:
 
 1. **Advance Bizums**: If incoming Bizums match the key of a charge that arrived later, asks whether to subtract them as refunds from that charge.
 2. **Mirror transfer pairs**: If the same amount leaves one account and enters another within 3 days, asks *"Is this the same money moving between your accounts?"*. Confirming converts both sides to `transfer`; declining marks them reviewed so you are not asked again.

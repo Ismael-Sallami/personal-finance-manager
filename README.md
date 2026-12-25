@@ -111,6 +111,8 @@ cd informe && make        # rebuild it (needs a LaTeX distribution)
 
 **Net worth**
 - Bank accounts, savings and cash, added as you like.
+- Investing is not spending: it is left out of expenses and shown next to the
+  savings.
 - Net worth = investments + accounts, with a snapshot per day feeding the
   evolution chart.
 
@@ -134,8 +136,13 @@ cd informe && make        # rebuild it (needs a LaTeX distribution)
   with a chart.
 
 **Telegram bot**
-- Log entries from a chat, with a Confirm/Cancel preview before anything is
-  saved.
+- Five commands and a fixed row of buttons: `/menu`, `/money`, `/month`,
+  `/pending`, `/settings`.
+- Type an amount and tap the category; undo with one tap. Pasted notes get a
+  Confirm/Cancel preview before anything is saved.
+- All your money on one screen, in the chat or full screen (Telegram Mini App).
+- Asks once a month for the balances no bank can read, and asks before counting
+  twice something you typed and the bank also brought.
 - Summaries, net worth, balances, categories, cashflow and PDF reports on
   demand.
 - Weekly database backup delivered to your own chat.
@@ -146,8 +153,8 @@ cd informe && make        # rebuild it (needs a LaTeX distribution)
 
 | Layer | Choice |
 |---|---|
-| Web | FastAPI, Jinja2, HTMX |
-| UI | Tailwind (compiled), Chart.js |
+| Web | FastAPI, Jinja2 |
+| UI | Tailwind (compiled), Chart.js (self-hosted, no CDN) |
 | Data | SQLAlchemy 2, Alembic, Postgres or SQLite |
 | Auth | bcrypt, signed session cookie, CSRF tokens |
 | Reports | openpyxl, reportlab, matplotlib |
@@ -310,7 +317,12 @@ Create a bot with [@BotFather](https://t.me/botfather), put the token in
 
 | Command | What it returns |
 |---|---|
-| `/menu` | Button menu |
+| `/menu` | Summary and fixed buttons |
+| `/money` | All your money, grouped |
+| `/month [mm/yyyy]` | The month, with buttons to browse and drill down |
+| `/settings` | Budgets, categories, banks, reports |
+| `/update` | Confirm the balances no bank can read |
+| `/web` | The website, and how to add it to your phone |
 | `/summary [mm/yyyy]` | Income, expenses, savings, net worth |
 | `/net [period]` | Income, expenses and net, any range |
 | `/portfolio` | Market-valued holdings, return %, today's change, and chart |
@@ -333,16 +345,23 @@ Create a bot with [@BotFather](https://t.me/botfather), put the token in
 | `/sync`, `/connections` | Bank mode: fetch now, connected banks and days left |
 | `/connect`, `/disconnect` | Bank mode: connect, renew or revoke a bank |
 
-Typing `/` shows the list (the bot registers its commands with Telegram on boot).
+Typing `/` suggests only `/menu`, `/money`, `/month`, `/pending` and `/settings`;
+the rest still work when typed and are reachable from buttons.
 
-Any other text is read as expense lines and previewed before saving.
+A bare amount asks for the category; any other text is read as expense lines and
+previewed before saving.
 
 ---
 
 ## Security
 
 - Password hashed with **bcrypt**; session in a signed `httponly` cookie with
-  `samesite=lax` (plus `secure` in production).
+  `samesite=lax` (plus `secure` in production). It lasts 30 days and changing the
+  password closes every open session.
+- The bot answers nobody until `TELEGRAM_CHAT_ID` is set.
+- The Telegram Mini App is read-only and checks Telegram's signature on every request.
+- Nothing is loaded from third parties on the website, and the bot and cron tokens
+  are masked in the logs.
 - **CSRF token** on every POST form.
 - Per-IP sliding window on the login form, so brute force stops after a few
   attempts.

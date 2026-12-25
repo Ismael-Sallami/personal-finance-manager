@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Budget, Transaction
-from app.services.aggregation import INVESTMENT_CATEGORIES
+from app.services.aggregation import INVESTMENT_CATEGORIES, consumption
 
 SUBSCRIPTION_MIN_CHARGES = 3
 SUBSCRIPTION_DAYS = (25, 35)
@@ -26,8 +26,7 @@ UNUSUAL_NEW_MIN = Decimal("100")
 
 def _consumption():
     """Condition: expenses that are not investing (what is really consumed)."""
-    return [Transaction.kind == "expense",
-            func.lower(Transaction.category).notin_(tuple(INVESTMENT_CATEGORIES))]
+    return consumption()
 
 
 def _sum(db: Session, *cond) -> Decimal:
@@ -132,7 +131,8 @@ def is_subscription(charges: list[tuple[date, Decimal]]) -> bool:
 
 def _charges_by_merchant(db: Session, since: date) -> dict[str, list[tuple[date, Decimal]]]:
     rows = db.execute(select(Transaction.merchant, Transaction.date, Transaction.amount)
-                      .where(Transaction.kind == "expense", Transaction.origin == "bank",
+                      .where(*_consumption(), func.lower(Transaction.category) != "transfer",
+                             Transaction.origin == "bank", Transaction.amount > 0,
                              Transaction.merchant.is_not(None), Transaction.date >= since)
                       ).all()
     out: dict[str, list] = defaultdict(list)
@@ -158,7 +158,9 @@ def subscriptions(db: Session, today: date) -> list[Subscription]:
 
 def subscription_alert(db: Session, tx: Transaction) -> str | None:
     """If `tx` (just imported) creates or raises a subscription, the alert text."""
-    if tx.kind != "expense" or not tx.merchant:
+    cat = (tx.category or "").lower()
+    if (tx.kind != "expense" or not tx.merchant or tx.amount <= 0
+            or cat in INVESTMENT_CATEGORIES or cat == "transfer"):
         return None
     charges = _charges_by_merchant(db, tx.date - timedelta(days=200)).get(tx.merchant, [])
     without_this = [c for c in charges if not (c[0] == tx.date and c[1] == tx.amount)]

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Dashboard{% endblock %}
-{% block header %}Dashboard{% endblock %}
+{% block title %}Finance Manager{% endblock %}
+{% block header %}Home{% endblock %}
 {% block content %}
 
 <!-- Month / year picker -->
@@ -44,8 +44,29 @@
   <div class="glass rounded-2xl p-5 border border-white/10">
     <div class="text-xs text-dim mb-1">SAVED · {{ month|month }}</div>
     <div class="text-2xl font-bold {{ 'text-ok' if kpis.month_saved >= 0 else 'text-danger' }}">{{ kpis.month_saved | money }}</div>
-    {% if kpis.month_invested > 0 %}<div class="text-xs text-dim mt-1">of which {{ kpis.month_invested | money }} invested</div>{% endif %}
+    {% if kpis.month_invested > 0 %}<div class="text-xs text-dim mt-1">{{ kpis.month_invested | money }} invested</div>{% endif %}
   </div>
+</div>
+
+<!-- Where the money is: the same data as /money in the bot -->
+<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+  {% for g in money_overview.groups %}
+  <section class="glass rounded-2xl p-5 border border-white/10">
+    <div class="flex items-center gap-2 mb-3">
+      <h2 class="text-sm font-semibold flex-1">{{ g.title }}</h2>
+      <div class="font-bold whitespace-nowrap">{{ g.total | money }}</div>
+    </div>
+    <div class="space-y-2">
+      {% for r in g.rows %}
+      <div>
+        <div class="flex gap-3 text-sm"><span class="flex-1 min-w-0 truncate">{{ r.name }}</span><span class="whitespace-nowrap">{{ r.value | money }}</span></div>
+        {% if r.detail %}<div class="text-[11px] text-dim">{{ r.detail }}</div>{% endif %}
+        <div class="text-[11px] text-dim">{{ r.status }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
 </div>
 
 <!-- Charts -->
@@ -71,7 +92,7 @@
 
 {% block scripts %}
 <script>
-  // Chart.js is loaded with defer, so draw on DOMContentLoaded when it is ready.
+  // Draw once the page is ready.
   document.addEventListener('DOMContentLoaded', function () {
     if (typeof Chart === 'undefined') return;
     const CH = {{ charts | tojson }};

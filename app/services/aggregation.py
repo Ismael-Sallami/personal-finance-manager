@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -95,24 +95,52 @@ def years_with_data(db: Session) -> list[int]:
     return list(ys) or [date.today().year]
 
 
+# Investing is not spending: the money is still yours and already counts in net worth.
+# Those entries are stored as kind "expense" (they leave the account) but they never add
+# up as expenses: they are reported apart. Compared lower cased.
+INVESTMENT_CATEGORIES = {"investment", "investments", "investing"}
+
+
+def consumption() -> list:
+    """Conditions of what really is an expense. Always use this to add expenses up."""
+    return [Transaction.kind == "expense",
+            func.lower(Transaction.category).notin_(tuple(INVESTMENT_CATEGORIES))]
+
+
+def investment_note(saved: float, invested: float) -> str:
+    """'\n   300.00 € invested · 200.00 € in your accounts', or '' if you did not invest."""
+    if not invested or invested <= 0:
+        return ""
+    from app.format import money
+    rest = round(float(saved) - float(invested), 2)
+    end = (f"{money(rest)} in your accounts" if rest >= 0
+           else f"{money(-rest)} came from what you already had")
+    return f"\n   📈 {money(invested)} invested · {end}"
+
+
+def monthly_flow(db: Session, year: int) -> tuple[list[float], list[float]]:
+    """(expenses, income) of each month of the year."""
+    def series(*cond):
+        out = [0.0] * 12
+        for m, v in db.execute(select(Transaction.month, func.sum(Transaction.amount)).where(
+                Transaction.year == year, *cond).group_by(Transaction.month)).all():
+            out[m - 1] = round(_f(v), 2)
+        return out
+    return series(*consumption()), series(Transaction.kind == "income")
+
+
 def period_totals(db: Session, year: int, month: int | None) -> tuple[float, float]:
     """(expenses, income) for the month, or for the whole year when month is None."""
     cond = [Transaction.year == year]
     if month:
         cond.append(Transaction.month == month)
     expense = _f(db.scalar(
-        select(func.sum(Transaction.amount)).where(*cond, Transaction.kind == "expense")
+        select(func.sum(Transaction.amount)).where(*cond, *consumption())
     ))
     income = _f(db.scalar(
         select(func.sum(Transaction.amount)).where(*cond, Transaction.kind == "income")
     ))
     return expense, income
-
-
-# Expense categories that are really investing: the money is not consumed, it
-# already shows up in net worth. They still count as an expense, but the reports
-# call them out separately ("of which X was invested"). Compared lower cased.
-INVESTMENT_CATEGORIES = {"investment", "investments", "investing"}
 
 
 def invested_in_period(db: Session, year: int, month: int | None) -> float:
@@ -151,7 +179,7 @@ def range_totals(db: Session, y1: int, m1: int, y2: int, m2: int) -> tuple[float
     start, end = _month_ordinals(y1, m1, y2, m2)
     cond = [_ORDINAL >= start, _ORDINAL <= end]
     expense = _f(db.scalar(
-        select(func.sum(Transaction.amount)).where(*cond, Transaction.kind == "expense")
+        select(func.sum(Transaction.amount)).where(*cond, *consumption())
     ))
     income = _f(db.scalar(
         select(func.sum(Transaction.amount)).where(*cond, Transaction.kind == "income")
@@ -169,7 +197,8 @@ def _categories_in_range(db: Session, y1: int, m1: int, y2: int, m2: int,
     start, end = _month_ordinals(y1, m1, y2, m2)
     rows = db.execute(
         select(Transaction.category, func.sum(Transaction.amount))
-        .where(_ORDINAL >= start, _ORDINAL <= end, Transaction.kind == kind)
+        .where(_ORDINAL >= start, _ORDINAL <= end,
+               *(consumption() if kind == "expense" else [Transaction.kind == kind]))
         .group_by(Transaction.category)
         .order_by(func.sum(Transaction.amount).desc())
     ).all()
@@ -191,7 +220,7 @@ def cashflow_in_range(db: Session, y1: int, m1: int, y2: int, m2: int) -> tuple[
         select(Transaction.year, Transaction.month, Transaction.kind,
                func.sum(Transaction.amount))
         .where(_ORDINAL >= start, _ORDINAL <= end)
-        .where(Transaction.kind.in_(("expense", "income")))
+        .where(or_(Transaction.kind == "income", and_(*consumption())))
         .group_by(Transaction.year, Transaction.month, Transaction.kind)
     ).all()
     months = []
@@ -244,22 +273,12 @@ def build_dashboard(db: Session, year: int | None = None, month: int | None = No
     month_expense, month_income = period_totals(db, year, month)
 
     # --- Cashflow: expenses vs income per month of the year ---
-    rows = db.execute(
-        select(Transaction.month, Transaction.kind, func.sum(Transaction.amount))
-        .where(Transaction.year == year)
-        .where(Transaction.kind.in_(("expense", "income")))
-        .group_by(Transaction.month, Transaction.kind)
-    ).all()
-    cf_e = [0.0] * 12
-    cf_i = [0.0] * 12
-    for m, kind, total in rows:
-        (cf_i if kind == "income" else cf_e)[m - 1] = _f(total)
+    cf_e, cf_i = monthly_flow(db, year)
 
     # --- Doughnut: expenses by category in the selected month ---
     cat_rows = db.execute(
         select(Transaction.category, func.sum(Transaction.amount))
-        .where(Transaction.year == year, Transaction.month == month,
-               Transaction.kind == "expense")
+        .where(Transaction.year == year, Transaction.month == month, *consumption())
         .group_by(Transaction.category)
         .order_by(func.sum(Transaction.amount).desc())
     ).all()
@@ -317,5 +336,5 @@ def build_dashboard(db: Session, year: int | None = None, month: int | None = No
             "net_worth": {"labels": evo_labels, "data": evo_data},
         },
         "owner": settings.report_owner,
-        "has_data": bool(invs or rows or banks),
+        "has_data": bool(invs or any(cf_e) or any(cf_i) or banks),
     }

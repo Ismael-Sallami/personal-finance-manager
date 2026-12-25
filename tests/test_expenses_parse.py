@@ -100,3 +100,9 @@ def test_without_month_title():
     r = parse_text("- Food: 10")
     assert r.month is None
     assert len(r.items) == 1
+
+
+def test_year_in_the_title():
+    r = parse_text("December 2025\n- Groceries: 20")
+    assert (r.month, r.year, len(r.items)) == (12, 2025, 1)
+    assert parse_text("- Groceries: 20").year is None

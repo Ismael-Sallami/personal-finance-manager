@@ -23,7 +23,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import Date, DateTime, Numeric, delete, insert
+from sqlalchemy import Date, DateTime, Numeric, delete, insert, text
 
 from app.config import settings
 from app.db import Base, SessionLocal
@@ -72,6 +72,37 @@ def cmd_dump(args) -> int:
     return 0
 
 
+def restore(db, data: dict) -> None:
+    """Replace the contents of the tables in the backup. All or nothing.
+
+    `users` is left alone: the backup does not carry the password, so the user already in
+    the database stays (or is created with scripts.seed)."""
+    tables = data["tables"]
+    # sorted_tables goes parents first, which is the safe insert order for FKs.
+    order = [t for t in Base.metadata.sorted_tables if t.name in tables and t.name != "users"]
+    try:
+        for table in reversed(order):
+            db.execute(delete(table))
+        for table in order:
+            columns = {c.name: c for c in table.columns}
+            values = [{k: _coerce(v, columns[k]) for k, v in row.items() if k in columns}
+                      for row in tables[table.name]]
+            if values:
+                db.execute(insert(table), values)
+        if db.get_bind().dialect.name == "postgresql":
+            # The rows carry their id: without this, the next insert would repeat a used one.
+            for table in order:
+                if "id" in table.columns:
+                    db.execute(text(
+                        f"SELECT setval(pg_get_serial_sequence('{table.name}', 'id'), "
+                        f"COALESCE((SELECT MAX(id) FROM {table.name}), 1), "
+                        f"(SELECT MAX(id) FROM {table.name}) IS NOT NULL)"))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
 def cmd_restore(args) -> int:
     path = Path(args.file)
     if not path.exists():
@@ -83,8 +114,8 @@ def cmd_restore(args) -> int:
     print(f"Backup from {data.get('generated', '?')} (engine {data.get('engine', '?')})")
     print(f"Target: {settings.sqlalchemy_url.split('@')[-1]}")
 
-    # sorted_tables goes parents first, which is the safe insert order for FKs.
-    order = [t for t in Base.metadata.sorted_tables if t.name in backup_tables]
+    order = [t for t in Base.metadata.sorted_tables
+             if t.name in backup_tables and t.name != "users"]
     for table in order:
         print(f"  {table.name}: {len(backup_tables[table.name])} rows")
 
@@ -94,23 +125,7 @@ def cmd_restore(args) -> int:
 
     db = SessionLocal()
     try:
-        # Delete in reverse order (children before parents) to keep FKs happy.
-        for table in reversed(order):
-            db.execute(delete(table))
-        for table in order:
-            rows = backup_tables[table.name]
-            if not rows:
-                continue
-            columns = {c.name: c for c in table.columns}
-            values = [
-                {k: _coerce(v, columns[k]) for k, v in row.items() if k in columns}
-                for row in rows
-            ]
-            db.execute(insert(table), values)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+        restore(db, data)
     finally:
         db.close()
     print("\nRestore complete.")

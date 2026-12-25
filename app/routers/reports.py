@@ -10,6 +10,12 @@ from app.auth import require_user
 from app.db import get_session
 from app.models import Transaction, User
 from app.security import get_csrf_token
+from app.services.aggregation import (
+    INVESTMENT_CATEGORIES,
+    consumption,
+    invested_in_period,
+    monthly_flow,
+)
 from app.templating import MONTHS, templates
 
 # openpyxl (Excel), reportlab and matplotlib (generate -> pdf -> charts) take
@@ -54,10 +60,12 @@ def excel_monthly(
         .where(Transaction.year == year, Transaction.month == month)
         .group_by(Transaction.category, Transaction.kind)
     ).all()
-    expenses = [(c, v) for c, k, v in rows if k == "expense"]
+    expenses = [(c, v) for c, k, v in rows
+                if k == "expense" and c.lower() not in INVESTMENT_CATEGORIES]
     income = [(c, v) for c, k, v in rows if k == "income"]
     from app.services.reports import excel
-    data = excel.monthly_xlsx(MONTHS[month], year, expenses, income)
+    data = excel.monthly_xlsx(MONTHS[month], year, expenses, income,
+                              invested_in_period(db, year, month))
     return _xlsx(data, f"Expenses_{MONTHS[month]}_{year}.xlsx")
 
 
@@ -67,21 +75,12 @@ def excel_yearly(
     user: User = Depends(require_user),
     db: Session = Depends(get_session),
 ):
-    rows = db.execute(
-        select(Transaction.month, Transaction.kind, func.sum(Transaction.amount))
-        .where(Transaction.year == year)
-        .where(Transaction.kind.in_(("expense", "income")))
-        .group_by(Transaction.month, Transaction.kind)
-    ).all()
-    exp = [0.0] * 12
-    inc = [0.0] * 12
-    for m, k, v in rows:
-        (inc if k == "income" else exp)[m - 1] = float(v or 0)
+    exp, inc = monthly_flow(db, year)
     by_month = [[MONTHS[m + 1], inc[m], exp[m], inc[m] - exp[m]] for m in range(12)]
 
     cat = db.execute(
         select(Transaction.category, func.sum(Transaction.amount))
-        .where(Transaction.year == year, Transaction.kind == "expense")
+        .where(Transaction.year == year, *consumption())
         .group_by(Transaction.category).order_by(func.sum(Transaction.amount).desc())
     ).all()
     from app.services.reports import excel

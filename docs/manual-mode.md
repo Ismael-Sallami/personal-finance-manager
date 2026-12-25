@@ -53,5 +53,6 @@ Even without bank sync, you can track bank accounts, savings, and cash:
 - **Telegram**:
   - `/bank <name> <balance>` creates or updates a standard account.
   - `/balance <name> <amount>` creates or updates an account and lets you classify its kind (`account`, `savings`, `investment`, or `cash`).
+  - `/update` goes through the balances one by one to confirm or correct them.
 
 Every balance change updates today's row in `net_worth_snapshots` so your net worth evolution chart stays current.

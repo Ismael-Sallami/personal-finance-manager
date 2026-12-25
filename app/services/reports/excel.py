@@ -43,8 +43,8 @@ def _write_sheet(ws: Worksheet, headers: list[str], rows: list[list]) -> None:
 
 
 def monthly_xlsx(month_name: str, year: int, expenses: list[tuple],
-                 income: list[tuple]) -> bytes:
-    """expenses/income = list of (category, amount)."""
+                 income: list[tuple], invested: float = 0) -> bytes:
+    """expenses/income = list of (category, amount). What you invested goes apart."""
     wb = Workbook()
     ws_e = wb.active
     ws_e.title = "Expenses"
@@ -54,7 +54,8 @@ def monthly_xlsx(month_name: str, year: int, expenses: list[tuple],
     te = sum(float(v) for _, v in expenses)
     ti = sum(float(v) for _, v in income)
     _write_sheet(wb.create_sheet("Balance"), ["Item", "Amount"],
-                 [["Income", ti], ["Expenses", te], ["Balance", ti - te]])
+                 [["Income", ti], ["Expenses", te], ["Saved", ti - te]]
+                 + ([["Of the savings, invested", float(invested)]] if invested else []))
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()

@@ -31,7 +31,7 @@ Every setting defined in `app/config.py`:
 | `EB_APP_ID` | Enable Banking application UUID used as the JWT `kid` header in bank mode. | `""` (empty) |
 | `EB_PRIVATE_KEY` | Contents of the Enable Banking RS256 `.pem` private key (multi-line or `\n`-escaped). | `""` (empty) |
 | `BANK_SYNC_FROM` | Lower date cutoff (`yyyy-mm-dd`) for imported bank movements so hand-typed history is not duplicated. Empty defaults to the 1st of the current month. | `""` (empty) |
-| `INVESTMENT_BANKS` | Comma-separated substrings matching investment-only platforms (e.g. `trade republic,myinvestor`). Transfers to them count as `Investment`; internal movements are skipped. | `trade republic,myinvestor` |
+| `INVESTMENT_BANKS` | Comma-separated substrings matching investment-only platforms (e.g. `trade republic,myinvestor`). Transfers to them count as `Investment`; internal movements are skipped (Trade Republic's feed the portfolio). | `trade republic,myinvestor` |
 | `BANK_COUNTRY` | Two-letter ISO country code used when querying Enable Banking ASPSPs and checking beta status. | `ES` |
 
 !!! note "Docker Compose database password"
